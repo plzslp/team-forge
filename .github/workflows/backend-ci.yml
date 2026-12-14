@@ -15,6 +15,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  deployment-scripts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Check deployment scripts
+        run: |
+          shellcheck deploy/deploy.sh deploy/tests/deploy-test.sh
+          bash deploy/tests/deploy-test.sh
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -79,7 +90,7 @@ jobs:
       - name: Verify MySQL migrations and concurrent confirmations
         env:
           SPRING_PROFILES_ACTIVE: prod
-          MYSQL_TEST_URL: jdbc:mysql://127.0.0.1:${{ job.services.mysql.ports[3306] }}/teamforge_test
+          MYSQL_TEST_URL: jdbc:mysql://127.0.0.1:${{ job.services.mysql.ports['3306'] }}/teamforge_test
           DB_USERNAME: root
           DB_PASSWORD: test-password
         run: bash ./gradlew test --tests '*MatchConfirmationConcurrencyTests' --no-daemon

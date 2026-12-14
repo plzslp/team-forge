@@ -3,6 +3,12 @@ services:
     image: ${TEAMFORGE_IMAGE:-teamforge:local}
     build: .
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--max-time", "5", "http://127.0.0.1:8081/actuator/health/readiness"]
+      interval: 10s
+      timeout: 6s
+      start_period: 90s
+      retries: 6
     ports:
       - "127.0.0.1:8080:8080"
     environment:
