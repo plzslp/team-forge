@@ -28,19 +28,25 @@ start() {
 accept() {
     save healthy-image "$repository@$1"
     save healthy-digest "$1"
-    rm -f "$state_dir/pending-digest" "$state_dir/rollback-image" "$state_dir/failed-digest"
+    rm -f "$state_dir/pending-digest" "$state_dir/rollback-image" "$state_dir/rollback-digest" "$state_dir/failed-digest"
     log "Deployment healthy: $1"
 }
 recover() {
-    local pending previous
+    local pending previous previous_digest
     pending="$(read_state pending-digest)"
     previous="$(read_state rollback-image)"
+    previous_digest="$(read_state rollback-digest)"
     [[ -n "$pending" && -n "$previous" ]] || return 1
     log "Restoring previous image: $previous"
     if start "$previous" && healthy "$previous"; then
         save healthy-image "$previous"
+        if [[ -n "$previous_digest" ]]; then
+            save healthy-digest "$previous_digest"
+        else
+            rm -f "$state_dir/healthy-digest"
+        fi
         save failed-digest "$pending"
-        rm -f "$state_dir/pending-digest" "$state_dir/rollback-image"
+        rm -f "$state_dir/pending-digest" "$state_dir/rollback-image" "$state_dir/rollback-digest"
         log "Rollback healthy; rejected digest will be skipped: $pending"
     else
         log 'ERROR: rollback failed; pending state preserved for the next run. Check the database and container logs.'
@@ -97,6 +103,7 @@ fi
 log "Pulling candidate: $target"
 timeout 300 docker pull "$target"
 save rollback-image "$previous"
+save rollback-digest "$(read_state healthy-digest)"
 save pending-digest "$digest"
 if start "$target" && healthy "$target"; then
     accept "$digest"

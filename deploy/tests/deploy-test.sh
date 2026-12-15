@@ -12,6 +12,7 @@ export MOCK_DIR="$scratch/mock"
 MOCK_DIGEST="sha256:$(printf 'b%.0s' {1..64})"
 MOCK_OLD_ID="sha256:$(printf 'a%.0s' {1..64})"
 MOCK_NEW_ID="sha256:$(printf 'c%.0s' {1..64})"
+previous_digest="sha256:$(printf 'd%.0s' {1..64})"
 export MOCK_DIGEST MOCK_OLD_ID MOCK_NEW_ID
 
 cat > "$scratch/bin/docker" <<'MOCK'
@@ -81,10 +82,13 @@ for mode in registry-failure pull-failure; do
 done
 
 reset_case
+printf '%s\n' "$MOCK_OLD_ID" > "$STATE_DIRECTORY/healthy-image"
+printf '%s\n' "$previous_digest" > "$STATE_DIRECTORY/healthy-digest"
 export MOCK_MODE=candidate-failure
 expect_failure
 assert_starts 2
 [[ "$(cat "$MOCK_DIR/image")" == "$MOCK_OLD_ID" ]]
+[[ "$(cat "$STATE_DIRECTORY/healthy-digest")" == "$previous_digest" ]]
 [[ "$(cat "$STATE_DIRECTORY/failed-digest")" == "$MOCK_DIGEST" ]]
 bash "$script"
 assert_starts 2
@@ -108,6 +112,35 @@ bash "$script"
 assert_starts 0
 [[ "$(cat "$STATE_DIRECTORY/healthy-digest")" == "$MOCK_DIGEST" ]]
 echo 'PASS: interrupted successful deploy is accepted'
+
+for saved_digest in "$previous_digest" ''; do
+    reset_case
+    # 승인 상태 저장 후 종료되고 후보가 비정상으로 바뀐 상황을 재현한다.
+    printf '%s\n' "$MOCK_DIGEST" > "$STATE_DIRECTORY/pending-digest"
+    printf '%s\n' "$MOCK_OLD_ID" > "$STATE_DIRECTORY/rollback-image"
+    if [[ -n "$saved_digest" ]]; then
+        printf '%s\n' "$saved_digest" > "$STATE_DIRECTORY/rollback-digest"
+    fi
+    printf 'ghcr.io/plzslp/team-forge@%s\n' "$MOCK_DIGEST" > "$STATE_DIRECTORY/healthy-image"
+    printf '%s\n' "$MOCK_DIGEST" > "$STATE_DIRECTORY/healthy-digest"
+    printf '%s\n' "$MOCK_NEW_ID" > "$MOCK_DIR/image"
+    printf 'running unhealthy\n' > "$MOCK_DIR/health"
+    bash "$script"
+    assert_starts 1
+    [[ "$(cat "$MOCK_DIR/image")" == "$MOCK_OLD_ID" ]]
+    if [[ -n "$saved_digest" ]]; then
+        [[ "$(cat "$STATE_DIRECTORY/healthy-digest")" == "$saved_digest" ]]
+    else
+        [[ ! -f "$STATE_DIRECTORY/healthy-digest" ]]
+    fi
+    rm "$STATE_DIRECTORY/failed-digest"
+    bash "$script"
+    assert_starts 2
+    [[ "$(cat "$MOCK_DIR/image")" == "$MOCK_NEW_ID" ]]
+    [[ "$(cat "$STATE_DIRECTORY/healthy-digest")" == "$MOCK_DIGEST" ]]
+    [[ ! -f "$STATE_DIRECTORY/rollback-digest" ]]
+done
+echo 'PASS: rollback restores or clears digest and allows retry after interrupted acceptance'
 
 reset_case
 printf 'running\n' > "$MOCK_DIR/health"

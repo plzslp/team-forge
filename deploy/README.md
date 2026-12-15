@@ -33,7 +33,10 @@ flowchart LR
 
 먼저 이 변경을 main에 병합하고 `Backend CI`와 `Publish deployment image` 성공을 확인한다. GHCR 패키지는 공개로 설정한다. 공개 패키지는 VM에서 토큰 없이 가져올 수 있으며, Actions에서는 기존 `GITHUB_TOKEN`을 사용한다. 별도 `GHCR_TOKEN` Secret이나 배포 SSH 키는 필요 없다.
 
+workflow가 성공해도 최신 main이 바뀌면 `production` 승격은 생략될 수 있다. **배포할 SHA와 `production`의 digest가 일치하는 경우에만 진행한다.** 다르면 최신 운영 승격이 완료된 SHA로 다시 확인한다. digest나 복구 이미지 확인에 실패하면 셸을 종료해 배포를 중단한다. 원인을 해결한 뒤 다시 접속해 처음부터 진행한다.
+
 ```bash
+set -o pipefail
 sudo apt-get update
 sudo apt-get install -y jq util-linux curl
 docker compose version
@@ -41,6 +44,17 @@ docker buildx version
 
 # 아래 값을 이미지가 게시된 실제 전체 커밋 SHA로 교체한다.
 release_sha=REPLACE_WITH_FULL_COMMIT_SHA
+image_repository=ghcr.io/plzslp/team-forge
+release_digest=$(sudo docker buildx imagetools inspect "$image_repository:$release_sha" \
+  --format '{{json .Manifest}}' | jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))') || exit 1
+production_digest=$(sudo docker buildx imagetools inspect "$image_repository:production" \
+  --format '{{json .Manifest}}' | jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))') || exit 1
+if [[ "$release_digest" != "$production_digest" ]]; then
+  printf 'SHA 이미지와 production 이미지가 다릅니다. 배포를 중단합니다.\n' >&2
+  exit 1
+fi
+# 확인한 digest를 고정해 다운로드와 수동 배포에 사용한다.
+candidate="$image_repository@$release_digest"
 download_dir=$(mktemp -d)
 base_url="https://raw.githubusercontent.com/plzslp/team-forge/$release_sha"
 curl --fail --location "$base_url/docker-compose.yml" -o "$download_dir/docker-compose.yml"
@@ -56,20 +70,27 @@ Compose V2와 Buildx가 없으면 Docker 공식 패키지의 `docker-compose-plu
 기존 이미지에는 새 readiness endpoint가 없으므로 **처음 한 번은 수동 배포로 healthy 기준점을 만든다**. 정상 기동을 확인하기 전에는 타이머를 활성화하지 않는다.
 
 ```bash
-cd /home/ubuntu/teamforge
+cd /home/ubuntu/teamforge || exit 1
 sudo systemctl stop teamforge-deploy.timer 2>/dev/null || true
 # 타이머를 이미 사용 중이라면 실행 중인 배포가 끝났는지 먼저 확인한다.
 sudo systemctl is-active teamforge-deploy.service || true
 
 sudo cp -a docker-compose.yml docker-compose.yml.before-auto-deploy
 # 복구용 현재 이미지 ID를 별도 기록한다. 실제 컨테이너 전체 inspect는 환경변수를 출력하므로 피한다.
-container_id=$(sudo docker compose ps -q app)
-previous_image=$(sudo docker inspect --format '{{.Image}}' "$container_id")
+container_id=$(sudo docker compose ps -a -q app) || exit 1
+if [[ -z "$container_id" ]]; then
+  printf '복구할 기존 app 컨테이너가 없습니다. 배포를 중단합니다.\n' >&2
+  exit 1
+fi
+previous_image=$(sudo docker inspect --format '{{.Image}}' "$container_id") || exit 1
+if [[ ! "$previous_image" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+  printf '기존 이미지 ID를 확인할 수 없습니다. 배포를 중단합니다.\n' >&2
+  exit 1
+fi
 printf '%s\n' "$previous_image"
 
 sudo install -m 0644 "$download_dir/docker-compose.yml" docker-compose.yml
 sudo chmod 600 .env
-candidate="ghcr.io/plzslp/team-forge:$release_sha"
 sudo docker pull "$candidate"
 sudo env TEAMFORGE_IMAGE="$candidate" docker compose up -d --no-build --pull never --wait --wait-timeout 240 app
 sudo env TEAMFORGE_IMAGE="$candidate" docker compose ps
@@ -108,7 +129,7 @@ sudo systemctl list-timers teamforge-deploy.timer
 ```bash
 # 배포 이력 / 앱 로그
 sudo journalctl -u teamforge-deploy.service -n 100 --no-pager
-cd /home/ubuntu/teamforge
+cd /home/ubuntu/teamforge || exit 1
 sudo docker compose logs --tail 100 app
 
 # 다음 확인 시각 / 지금 한 번 확인
@@ -120,7 +141,7 @@ sudo systemctl disable --now teamforge-deploy.timer
 sudo systemctl is-active teamforge-deploy.service || true
 ```
 
-상태 파일은 `/var/lib/teamforge-deploy`에 저장된다. `healthy-image`는 복구할 이미지, `healthy-digest`는 마지막 정상 배포 digest, `failed-digest`는 재배포를 막은 digest다. `pending-digest`와 `rollback-image`가 남으면 진행 중이거나 복구에 실패한 배포가 있다는 뜻이다.
+상태 파일은 `/var/lib/teamforge-deploy`에 저장된다. `healthy-image`는 복구할 이미지, `healthy-digest`는 마지막 정상 배포 digest, `failed-digest`는 재배포를 막은 digest다. `pending-digest`, `rollback-image`, `rollback-digest`는 진행 중인 배포와 복구할 이전 상태를 기록한다. 복구 시 이전 digest를 복원하며, 이전 digest를 기록하지 않은 상태라면 `healthy-digest`를 제거해 잘못된 배포 생략을 막는다.
 
 일시적인 DB 장애 때문에 특정 이미지가 거절된 경우 원인을 해결하고 **배포가 실행 중이지 않을 때만** `sudo rm -f /var/lib/teamforge-deploy/failed-digest` 후 서비스를 다시 실행하면 같은 이미지를 재시도한다. 일반적으로는 수정 커밋을 게시해 새 digest로 배포한다.
 

@@ -15,6 +15,7 @@ permissions:
 concurrency:
   group: publish-production-image
   cancel-in-progress: false
+  queue: max
 
 env:
   DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
