@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+deploy_dir=/home/ubuntu/teamforge
+state_dir=/var/lib/teamforge-deploy
+systemd_dir=/etc/systemd/system
+deploy_command=/usr/local/sbin/teamforge-deploy
+repository=ghcr.io/plzslp/team-forge
+work_dir=''
+
+log() { printf '%s\n' "$*"; }
+fail() { log "ERROR: $*" >&2; exit 1; }
+cleanup() { if [[ -n "$work_dir" ]]; then rm -rf "$work_dir"; fi; }
+compose() {
+    docker compose --project-directory "$deploy_dir" --env-file "$deploy_dir/.env" \
+        -f "$deploy_dir/docker-compose.yml" "$@"
+}
+image_digest() {
+    docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' \
+        | jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))'
+}
+require_local_image() {
+    [[ "$1" =~ ^sha256:[0-9a-f]{64}$ ]] || fail '복구 이미지 ID가 올바르지 않습니다.'
+    docker image inspect "$1" >/dev/null || fail '복구할 이미지가 로컬에 없습니다.'
+}
+require_inactive_deployment() {
+    if systemctl is-active --quiet teamforge-deploy.timer \
+        || systemctl is-active --quiet teamforge-deploy.service; then
+        fail '배포 타이머를 중지하고 실행 중인 배포가 끝난 후 다시 실행하세요.'
+    fi
+}
+restore_previous() {
+    local backup_dir previous_image
+    backup_dir="$deploy_dir/install-backup"
+    [[ -f "$backup_dir/docker-compose.yml" && -f "$backup_dir/previous-image" ]] \
+        || fail '최초 설치 백업이 없습니다.'
+    previous_image="$(cat "$backup_dir/previous-image")"
+    require_local_image "$previous_image"
+    cp -p "$backup_dir/docker-compose.yml" "$deploy_dir/docker-compose.yml"
+    TEAMFORGE_IMAGE="$previous_image" compose up --detach --no-build --pull never app
+    log '기존 Compose와 이미지로 앱을 다시 실행했습니다. 앱 로그와 접속 상태를 확인하세요.'
+}
+install_deployment() {
+    local release_sha release_digest production_digest candidate container_id previous_image backup_dir asset
+    release_sha="$1"
+    [[ "$release_sha" =~ ^[0-9a-f]{40}$ ]] || fail '게시된 이미지의 전체 커밋 SHA 40자를 입력하세요.'
+    require_inactive_deployment
+    backup_dir="$deploy_dir/install-backup"
+    [[ ! -e "$backup_dir" ]] || fail 'install-backup이 이미 있습니다. 복구하거나 기존 백업을 다른 이름으로 보관한 후 다시 실행하세요.'
+    [[ -f "$deploy_dir/docker-compose.yml" ]] || fail '기존 docker-compose.yml이 없습니다.'
+
+    docker compose version >/dev/null
+    docker buildx version >/dev/null
+    release_digest="$(image_digest "$repository:$release_sha")"
+    production_digest="$(image_digest "$repository:production")"
+    [[ "$release_digest" == "$production_digest" ]] || fail 'SHA 이미지와 production 이미지가 다릅니다.'
+    candidate="$repository@$release_digest"
+
+    container_id="$(compose ps -a -q app)"
+    [[ -n "$container_id" ]] || fail '복구할 기존 app 컨테이너가 없습니다.'
+    previous_image="$(docker inspect --format '{{.Image}}' "$container_id")"
+    require_local_image "$previous_image"
+
+    # 설치 파일도 이미지와 동일한 커밋에서 내려받는다. .env는 기존 VM 파일을 사용한다.
+    work_dir="$(mktemp -d)"
+    for asset in docker-compose.yml deploy/deploy.sh deploy/teamforge-deploy.service deploy/teamforge-deploy.timer; do
+        curl --fail --location --silent --show-error \
+            "https://raw.githubusercontent.com/plzslp/team-forge/$release_sha/$asset" \
+            --output "$work_dir/${asset##*/}"
+    done
+    bash -n "$work_dir/deploy.sh"
+    TEAMFORGE_IMAGE="$candidate" docker compose --project-directory "$deploy_dir" \
+        --env-file "$deploy_dir/.env" -f "$work_dir/docker-compose.yml" config --quiet
+    docker pull "$candidate"
+
+    # 셸이 종료되어도 rollback 명령이 같은 백업을 사용할 수 있게 보존한다.
+    mkdir "$backup_dir"
+    cp -p "$deploy_dir/docker-compose.yml" "$backup_dir/docker-compose.yml"
+    printf '%s\n' "$previous_image" > "$backup_dir/previous-image"
+    install -m 0644 "$work_dir/docker-compose.yml" "$deploy_dir/docker-compose.yml"
+    chmod 600 "$deploy_dir/.env"
+    if ! TEAMFORGE_IMAGE="$candidate" compose up --detach --no-build --pull never --wait --wait-timeout 240 app; then
+        log '후보 이미지 기동 실패: 기존 앱으로 복구합니다.' >&2
+        restore_previous
+        return 1
+    fi
+
+    install -m 0755 "$work_dir/deploy.sh" "$deploy_command"
+    install -m 0644 "$work_dir/teamforge-deploy.service" "$systemd_dir/teamforge-deploy.service"
+    install -m 0644 "$work_dir/teamforge-deploy.timer" "$systemd_dir/teamforge-deploy.timer"
+    systemctl daemon-reload
+    # 자동 배포 서비스가 같은 잠금을 얻을 수 있도록 설치 잠금을 먼저 해제한다.
+    flock --unlock 9
+    exec 9>&-
+    systemctl start teamforge-deploy.service
+    systemctl enable --now teamforge-deploy.timer
+    systemctl list-timers teamforge-deploy.timer
+    log "설치를 완료했습니다. 최초 설치 백업: $backup_dir"
+}
+main() {
+    [[ "$#" -eq 1 ]] || fail '사용법: sudo bash install.sh <전체 커밋 SHA|rollback>'
+    [[ "$(id -u)" == 0 ]] || fail 'sudo로 실행하세요.'
+    for command in docker jq curl flock systemctl; do command -v "$command" >/dev/null; done
+    [[ -f "$deploy_dir/.env" ]] || fail 'VM의 기존 .env 파일이 없습니다.'
+    cd "$deploy_dir"
+    umask 077
+    trap cleanup EXIT
+    if [[ "$1" == rollback ]]; then
+        systemctl disable --now teamforge-deploy.timer 2>/dev/null || true
+    fi
+    require_inactive_deployment
+    mkdir -p "$state_dir"
+    exec 9> "$state_dir/deploy.lock"
+    flock --nonblock 9 || fail '다른 설치 또는 배포가 실행 중입니다.'
+    if [[ "$1" == rollback ]]; then
+        restore_previous
+    else
+        install_deployment "$1"
+    fi
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then main "$@"; fi
