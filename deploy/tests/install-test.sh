@@ -13,6 +13,8 @@ MOCK_DIGEST="sha256:$(printf 'b%.0s' {1..64})"
 MOCK_OLD_ID="sha256:$(printf 'a%.0s' {1..64})"
 release_sha="$(printf 'e%.0s' {1..40})"
 export MOCK_ASSET_DIR MOCK_DIGEST MOCK_OLD_ID
+export INSTALLER_RUNNER="$scratch/run-install.sh"
+export INSTALLER_RELEASE_SHA="$release_sha"
 
 cat > "$scratch/run-install.sh" <<'WRAPPER'
 #!/usr/bin/env bash
@@ -36,6 +38,13 @@ if [[ "$1" == is-active ]]; then [[ "$MOCK_MODE" == active ]]; exit; fi
 if [[ "$1" == start ]]; then
     # 설치 스크립트가 잠금을 놓아야 실제 자동 배포 서비스도 실행할 수 있다.
     flock --nonblock "$TEST_CASE_DIR/state/deploy.lock" true
+    if [[ "$MOCK_MODE" == concurrent-operations ]]; then
+        # 인계 시점에 별도 프로세스로 설치와 복구를 시도해 경쟁 조건을 재현한다.
+        calls_before="$(wc -l < "$TEST_CASE_DIR/systemctl.log")"
+        if bash "$INSTALLER_RUNNER" rollback > "$TEST_CASE_DIR/concurrent-rollback.log" 2>&1; then exit 1; fi
+        if bash "$INSTALLER_RUNNER" "$INSTALLER_RELEASE_SHA" > "$TEST_CASE_DIR/concurrent-install.log" 2>&1; then exit 1; fi
+        [[ "$(wc -l < "$TEST_CASE_DIR/systemctl.log")" -eq "$calls_before" ]]
+    fi
     [[ "$MOCK_MODE" != service-failure ]] || exit 1
 fi
 MOCK
@@ -115,6 +124,23 @@ bash "$scratch/run-install.sh" rollback
 [[ "$(cat "$TEST_CASE_DIR/app/docker-compose.yml")" == '# old compose' ]]
 [[ "$(tail -n 1 "$TEST_CASE_DIR/starts")" == "$MOCK_OLD_ID" ]]
 echo 'PASS: installation, backup preservation, lock release and manual rollback'
+
+reset_case
+export MOCK_MODE=concurrent-operations
+bash "$scratch/run-install.sh" "$release_sha"
+# 동시 요청은 systemctl을 호출하기 전에 거절되어야 한다.
+if grep -q '^disable ' "$TEST_CASE_DIR/systemctl.log"; then
+    echo 'Concurrent rollback changed the timer during installation'
+    exit 1
+fi
+[[ "$(cat "$TEST_CASE_DIR/app/docker-compose.yml")" == '# new compose' ]]
+grep -q '다른 설치 또는 복구가 실행 중입니다.' "$TEST_CASE_DIR/concurrent-rollback.log"
+grep -q '다른 설치 또는 복구가 실행 중입니다.' "$TEST_CASE_DIR/concurrent-install.log"
+export MOCK_MODE=''
+bash "$scratch/run-install.sh" rollback
+[[ "$(cat "$TEST_CASE_DIR/app/docker-compose.yml")" == '# old compose' ]]
+[[ "$(grep -E '^(enable|disable) ' "$TEST_CASE_DIR/systemctl.log" | tail -n 1)" == 'disable --now teamforge-deploy.timer' ]]
+echo 'PASS: install lock prevents timer changes during handoff and allows rollback after installation exits'
 
 for mode in active registry-failure digest-mismatch missing-container bad-image-id missing-image download-failure pull-failure; do
     reset_case

@@ -51,7 +51,7 @@ sudo bash "$HOME/teamforge-install.sh" "$release_sha"
 
 `.env`는 VM의 기존 파일을 사용하며 내용을 출력하거나 GitHub로 전송하지 않는다. 설치는 root로 실행한다. `.env`와 배포 파일을 수정할 권한은 VM 관리자에게만 부여한다.
 
-설치 스크립트는 최초 설정용이다. 기존 타이머·배포가 실행 중이면 중단하며, `install-backup`을 덮어쓰지 않는다. 설치를 재시도하려면 먼저 복구 상태를 확인하고 기존 백업을 다른 이름으로 보관한다. 백업에 기록된 이미지는 삭제하지 않는다.
+설치 스크립트는 최초 설정용이다. 설치와 수동 복구는 전용 잠금으로 동시에 실행되지 않으며, 다른 설치·복구가 진행 중이면 타이머를 변경하기 전에 중단한다. 기존 타이머·배포가 실행 중이어도 중단하며, `install-backup`을 덮어쓰지 않는다. 설치를 재시도하려면 먼저 복구 상태를 확인하고 기존 백업을 다른 이름으로 보관한다. 백업에 기록된 이미지는 삭제하지 않는다.
 
 ## 결과 확인과 수동 복구
 
@@ -74,7 +74,7 @@ sudo bash "$HOME/teamforge-install.sh" rollback
 ## 운영
 
 - VM 부팅 약 2분 후, 이후 **이전 실행 종료 후 약 1분마다** 새 digest를 확인한다. 다운로드 중에는 기존 앱을 유지한다.
-- 새 앱이 240초 안에 healthy가 되지 않으면 이전 이미지로 롤백한다. 실패한 digest는 건너뛰고 새 digest가 게시되면 다시 배포한다.
+- 새 앱이 240초 안에 healthy가 되지 않으면 이전 이미지로 롤백한다. 롤백이 성공하면 실패한 digest는 건너뛰고 새 digest가 게시될 때 다시 배포한다. 롤백도 실패하면 새 이미지 확인보다 복구를 우선한다.
 - `8081`은 컨테이너 loopback 전용 관리 포트다. 외부에는 노출하지 않으며 readiness에 DB 연결 검사를 포함한다.
 - 단일 앱 컨테이너를 교체하므로 짧은 접속 중단과 로그인 세션 초기화가 발생한다. 이전 앱과 호환되는 DB 스키마 변경만 자동 배포한다.
 - Compose·스크립트·systemd 파일은 자동 갱신하지 않는다. 해당 파일 변경 시 타이머를 멈추고 검토 후 교체한다.
@@ -90,5 +90,18 @@ sudo systemctl is-active teamforge-deploy.service || true
 ```
 
 자동 배포 상태는 `/var/lib/teamforge-deploy`에 저장된다. `healthy-image`·`healthy-digest`는 정상 배포, `failed-digest`는 재시도를 막은 이미지, `pending-digest`·`rollback-image`·`rollback-digest`는 진행 중인 배포와 복구 상태다. 최초 설치 백업인 `/home/ubuntu/teamforge/install-backup`과 구분한다.
+
+롤백까지 실패하면 복구 대기 상태가 유지되므로 **새 이미지를 게시하는 것만으로는 배포가 재개되지 않는다.** 타이머를 중지하고 배포·컨테이너 로그와 DB 연결을 확인한다. DB 및 앱 오류를 해결해 이전 앱의 readiness를 회복할 수 있게 한 뒤, 서비스를 수동 실행해 복구 처리가 성공하는지 확인한다. 복구용 상태 파일을 임의로 삭제하지 않는다.
+
+```bash
+sudo systemctl disable --now teamforge-deploy.timer
+sudo journalctl -u teamforge-deploy.service -n 100 --no-pager
+cd /home/ubuntu/teamforge || exit 1
+sudo docker compose ps -a
+sudo docker compose logs --tail 100 app
+
+# DB·앱 오류 해결 후 실행한다. 복구 처리가 성공한 경우에만 타이머를 재개한다.
+sudo systemctl start teamforge-deploy.service && sudo systemctl enable --now teamforge-deploy.timer
+```
 
 일시적 장애를 해결한 뒤 같은 이미지를 재시도하려면 배포가 실행 중이지 않을 때 `failed-digest`를 삭제하고 서비스를 실행한다. 일반적으로는 수정 커밋으로 새 digest를 게시한다. 이전 이미지는 자동 삭제하지 않으며, 현재 이미지와 복구용 이미지는 수동 정리 시에도 보존한다.

@@ -89,7 +89,7 @@ install_deployment() {
     install -m 0644 "$work_dir/teamforge-deploy.service" "$systemd_dir/teamforge-deploy.service"
     install -m 0644 "$work_dir/teamforge-deploy.timer" "$systemd_dir/teamforge-deploy.timer"
     systemctl daemon-reload
-    # 자동 배포 서비스가 같은 잠금을 얻을 수 있도록 설치 잠금을 먼저 해제한다.
+    # 배포용 잠금만 해제한다. 설치·복구 전용 잠금은 타이머 활성화 후까지 유지한다.
     flock --unlock 9
     exec 9>&-
     systemctl start teamforge-deploy.service
@@ -105,11 +105,13 @@ main() {
     cd "$deploy_dir"
     umask 077
     trap cleanup EXIT
+    mkdir -p "$state_dir"
+    exec 8> "$state_dir/install.lock"
+    flock --nonblock 8 || fail '다른 설치 또는 복구가 실행 중입니다.'
     if [[ "$1" == rollback ]]; then
         systemctl disable --now teamforge-deploy.timer 2>/dev/null || true
     fi
     require_inactive_deployment
-    mkdir -p "$state_dir"
     exec 9> "$state_dir/deploy.lock"
     flock --nonblock 9 || fail '다른 설치 또는 배포가 실행 중입니다.'
     if [[ "$1" == rollback ]]; then
