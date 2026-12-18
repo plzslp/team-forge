@@ -7,11 +7,15 @@ systemd_dir=/etc/systemd/system
 deploy_command=/usr/local/sbin/teamforge-deploy
 repository=ghcr.io/plzslp/team-forge
 work_dir=''
+backup_stage_dir=''
 state_files=(healthy-image healthy-digest pending-digest rollback-image rollback-digest failed-digest manual-mode)
 
 log() { printf '%s\n' "$*"; }
 fail() { log "ERROR: $*" >&2; exit 1; }
-cleanup() { if [[ -n "$work_dir" ]]; then rm -rf "$work_dir"; fi; }
+cleanup() {
+    if [[ -n "$work_dir" ]]; then rm -rf "$work_dir"; fi
+    if [[ -n "$backup_stage_dir" ]]; then rm -rf "$backup_stage_dir"; fi
+}
 compose() {
     docker compose --project-directory "$deploy_dir" --env-file "$deploy_dir/.env" \
         -f "$deploy_dir/docker-compose.yml" "$@"
@@ -113,11 +117,13 @@ install_deployment() {
         --env-file "$deploy_dir/.env" -f "$work_dir/docker-compose.yml" config --quiet
     docker pull "$candidate"
 
-    # 셸이 종료되어도 rollback 명령이 같은 백업을 사용할 수 있게 보존한다.
-    mkdir "$backup_dir"
-    cp -p "$deploy_dir/docker-compose.yml" "$backup_dir/docker-compose.yml"
-    printf '%s\n' "$previous_image" > "$backup_dir/previous-image"
-    archive_state "$backup_dir/deployment-state"
+    # 같은 파일시스템에서 백업을 완성한 뒤 원자적으로 공개한다.
+    backup_stage_dir="$(mktemp -d "$deploy_dir/.install-backup.XXXXXX")"
+    cp -p "$deploy_dir/docker-compose.yml" "$backup_stage_dir/docker-compose.yml"
+    printf '%s\n' "$previous_image" > "$backup_stage_dir/previous-image"
+    archive_state "$backup_stage_dir/deployment-state"
+    mv -T -- "$backup_stage_dir" "$backup_dir"
+    backup_stage_dir=''
     save_state manual-mode "install $candidate"
     install -m 0644 "$work_dir/docker-compose.yml" "$deploy_dir/docker-compose.yml"
     chmod 600 "$deploy_dir/.env"

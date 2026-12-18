@@ -8,6 +8,9 @@ mkdir -p "$scratch/bin"
 export PATH="$scratch/bin:$PATH"
 export INSTALLER_SCRIPT="$installer"
 export TEST_CASE_DIR="$scratch/case"
+export TMPDIR="$TEST_CASE_DIR/tmp"
+MOCK_REAL_CP="$(command -v cp)"
+export MOCK_REAL_CP
 MOCK_ASSET_DIR="$(dirname "$installer")"
 MOCK_DIGEST="sha256:$(printf 'b%.0s' {1..64})"
 MOCK_OLD_ID="sha256:$(printf 'a%.0s' {1..64})"
@@ -128,11 +131,29 @@ case "$1" in
     *) exit 2 ;;
 esac
 MOCK
+cat > "$scratch/bin/cp" <<'MOCK'
+#!/usr/bin/env bash
+set -euo pipefail
+destination="${@: -1}"
+if [[ "$destination" == "$TEST_CASE_DIR/app/.install-backup."*/docker-compose.yml ]]; then
+    if [[ "$MOCK_MODE" == backup-write-failure ]]; then exit 1; fi
+    if [[ "$MOCK_MODE" == backup-interrupted ]]; then
+        "$MOCK_REAL_CP" "$@"
+        [[ "$(readlink "/proc/$PPID/exe")" == */bash ]] || exit 2
+        touch "$TEST_CASE_DIR/backup-interrupted"
+        # 자신의 설치 프로세스만 종료해 EXIT trap이 실행되지 않는 중단을 재현한다.
+        exec 8>&- 9>&-
+        kill -KILL "$PPID"
+        exit 137
+    fi
+fi
+exec "$MOCK_REAL_CP" "$@"
+MOCK
 chmod +x "$scratch/bin/"*
 
 reset_case() {
     rm -rf "$TEST_CASE_DIR"
-    mkdir -p "$TEST_CASE_DIR/app" "$TEST_CASE_DIR/systemd" "$TEST_CASE_DIR/sbin"
+    mkdir -p "$TEST_CASE_DIR/app" "$TEST_CASE_DIR/systemd" "$TEST_CASE_DIR/sbin" "$TEST_CASE_DIR/tmp"
     printf '# old compose\n' > "$TEST_CASE_DIR/app/docker-compose.yml"
     touch "$TEST_CASE_DIR/app/.env" "$TEST_CASE_DIR/starts" "$TEST_CASE_DIR/systemctl.log" "$TEST_CASE_DIR/registry-lookups"
     printf '%s\n' "$MOCK_OLD_ID" > "$TEST_CASE_DIR/image"
@@ -199,6 +220,27 @@ bash "$scratch/run-install.sh" rollback
 [[ "$(cat "$TEST_CASE_DIR/app/docker-compose.yml")" == '# old compose' ]]
 [[ "$(grep -E '^(enable|disable) ' "$TEST_CASE_DIR/systemctl.log" | tail -n 1)" == 'disable --now teamforge-deploy.timer' ]]
 echo 'PASS: install lock prevents timer changes during handoff and allows rollback after installation exits'
+
+for mode in backup-write-failure backup-interrupted; do
+    reset_case
+    export MOCK_MODE="$mode"
+    expect_failure "$release_sha"
+    [[ ! -e "$TEST_CASE_DIR/app/install-backup" && ! -f "$TEST_CASE_DIR/state/manual-mode" ]]
+    [[ "$(cat "$TEST_CASE_DIR/app/docker-compose.yml")" == '# old compose' && ! -s "$TEST_CASE_DIR/starts" ]]
+    assert_not_enabled
+    stages=("$TEST_CASE_DIR/app/".install-backup.*)
+    if [[ "$mode" == backup-interrupted ]]; then
+        [[ -f "$TEST_CASE_DIR/backup-interrupted" && -f "${stages[0]}/docker-compose.yml" ]]
+        [[ ! -f "${stages[0]}/previous-image" ]]
+    else
+        [[ ! -e "${stages[0]}" ]]
+    fi
+    export MOCK_MODE=''
+    bash "$scratch/run-install.sh" "$release_sha"
+    [[ "$(cat "$TEST_CASE_DIR/app/install-backup/previous-image")" == "$MOCK_OLD_ID" ]]
+    [[ "$(cat "$TEST_CASE_DIR/app/install-backup/docker-compose.yml")" == '# old compose' ]]
+    echo "PASS: $mode does not publish an incomplete backup or prevent reinstallation"
+done
 
 for mode in active registry-failure digest-mismatch missing-container bad-image-id missing-image download-failure pull-failure; do
     reset_case

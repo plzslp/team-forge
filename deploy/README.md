@@ -48,7 +48,7 @@ sudo bash "$HOME/teamforge-install.sh" "$release_sha"
 
 1. SHA 이미지와 `production`의 digest가 일치하는지, 기존 앱의 복구 이미지가 로컬에 있는지 확인한다.
 2. 같은 커밋의 Compose·배포 스크립트·systemd 파일을 내려받고 후보 이미지를 다운로드한다.
-3. 기존 Compose와 이미지 ID를 `install-backup`에 저장한 뒤 새 앱을 실행한다. 기동 실패 시 기존 Compose와 이미지로 복구한다.
+3. 기존 Compose·이미지 ID·배포 상태를 임시 디렉터리에 완성한 뒤 `install-backup`으로 이동하고 새 앱을 실행한다. 백업 준비 중 중단돼 남은 `.install-backup.*`는 정식 백업으로 취급하지 않아 재설치를 막지 않는다. 기동 실패 시 기존 Compose와 이미지로 복구한다.
 4. 실제 실행 이미지와 readiness를 확인한 뒤 선택한 digest를 정상 배포 기준으로 기록하고 타이머를 활성화한다. 설치 중에는 `production`을 다시 조회해 다른 이미지를 배포하지 않는다. 이후 정기 실행부터 새 `production`을 확인한다.
 
 검증이나 다운로드가 실패하면 앱을 교체하지 않는다. 파일 등록·상태 인계가 실패하면 자동화를 일시 정지하며, 타이머 활성화 실패 시에도 다시 비활성화한다. 오류 발생 시 출력된 원인과 앱 로그를 확인한다.
