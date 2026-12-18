@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeftRight, Check, LogOut, Moon, Shuffle, Sun, Swords, X } from 'lucide-react';
+import { Check, LogOut, Moon, Shuffle, Sun, Swords, X } from 'lucide-react';
 import { api, ApiError, errorMessage } from './api';
-import { games, positionLabels, type DraftMember, type Game, type Participant, type Preview, type Profile, type ProfileSummary } from './domain';
+import { games, positionLabels, type Game, type Participant, type Preview, type Profile, type ProfileSummary } from './domain';
 import MatchHistory from './MatchRecord';
 import ParticipantRoster from './ParticipantRoster';
 import ProfileEditor from './ProfileEditor';
 import { useTheme } from './useTheme';
 import { exchangeDraftMembers } from './teamDraft';
+import TeamDraftBoard from './TeamDraftBoard';
 
 const sections = ['팀 편성', '참가자 관리', '경기 기록'] as const;
 type Section = (typeof sections)[number];
@@ -26,9 +27,6 @@ export default function Workspace({ username, onLogout }: { username: string; on
   const [game, setGame] = useState<Game>('LOL');
   const [selected, setSelected] = useState<ProfileSummary[]>([]);
   const [draft, setDraft] = useState<Preview | null>(null);
-  const [swapId, setSwapId] = useState<string | null>(null);
-  const [draggingId, setDraggingId] = useState<string | null>(null);
-  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
   const [offerNonPreferred, setOfferNonPreferred] = useState(false);
   const [needsConsent, setNeedsConsent] = useState(false);
   const [editor, setEditor] = useState<{ participant?: Participant } | null>(null);
@@ -39,7 +37,6 @@ export default function Workspace({ username, onLogout }: { username: string; on
   const [scrollVersion, setScrollVersion] = useState(0);
   const results = useRef<HTMLElement>(null);
   const confirmation = useRef<{ draft: Preview; allowNonPreferredPositions: boolean; key: string } | null>(null);
-  const drag = useRef<{ participantId: string; draft: Preview } | null>(null);
   const managing = section === '참가자 관리';
   const showingHistory = section === '경기 기록';
 
@@ -52,17 +49,9 @@ export default function Workspace({ username, onLogout }: { username: string; on
     results.current?.focus({ preventScroll: true });
   }, [scrollVersion]);
 
-  function clearDrag() {
-    drag.current = null;
-    setDraggingId(null);
-    setDropTargetId(null);
-  }
-
   function resetDraft() {
     confirmation.current = null;
     setDraft(null);
-    setSwapId(null);
-    clearDrag();
     setOfferNonPreferred(false);
     setNeedsConsent(false);
   }
@@ -105,19 +94,8 @@ export default function Workspace({ username, onLogout }: { username: string; on
     if (next === draft) return;
     confirmation.current = null;
     setDraft(next);
-    setSwapId(null);
-    clearDrag();
     setNeedsConsent(false);
     clearMessages();
-  }
-
-  function swap(member: DraftMember) {
-    if (!draft || busy) return;
-    if (!swapId || swapId === member.participantId) {
-      setSwapId(swapId === member.participantId ? null : member.participantId);
-      return;
-    }
-    exchange(swapId, member.participantId);
   }
 
   async function confirm(allowNonPreferredPositions: boolean) {
@@ -171,7 +149,6 @@ export default function Workspace({ username, onLogout }: { username: string; on
   }
 
   const nonPreferred = draft?.teams.flatMap(team => team.participants).filter(member => !member.preferredPosition).length ?? 0;
-  const selectedForSwap = draft?.teams.flatMap(team => team.participants).find(member => member.participantId === swapId);
 
   return <div className="shell">
     <header className="site-header">
@@ -190,7 +167,7 @@ export default function Workspace({ username, onLogout }: { username: string; on
     <nav className="navigation" aria-label="주 메뉴">
       <div className="nav-inner">{sections.map(item => <button key={item} disabled={busy}
         className={section === item ? 'nav active' : 'nav'} aria-current={section === item ? 'page' : undefined}
-        onClick={() => { clearDrag(); setSection(item); clearMessages(); }}>{item}</button>)}</div>
+        onClick={() => { setSection(item); clearMessages(); }}>{item}</button>)}</div>
     </nav>
     <main>
       <h1 className="page-heading">{section}</h1>
@@ -217,55 +194,7 @@ export default function Workspace({ username, onLogout }: { username: string; on
             </div>
             <button className="secondary" disabled={busy} onClick={() => generate(false)}><Shuffle size={16} />다시 계산</button>
           </div>
-          {selectedForSwap ? <div className="swap-notice" role="status">
-            <strong>{selectedForSwap.name}</strong> 선택됨. 교체할 선수를 선택하세요.
-            <button className="secondary" onClick={() => setSwapId(null)}>교체 취소</button>
-          </div> : <p className="position-hint" id="position-help">선수를 드래그하거나 두 명을 선택하면 같은 팀·상대 팀의 자리를 교체합니다.</p>}
-          {nonPreferred > 0 && <p className="position-warning">
-            {draft.warnings[0] ?? `선호하지 않는 포지션에 ${nonPreferred}명이 배정됐습니다.`}
-          </p>}
-          <div className="teams">{draft.teams.map((team, index) => <div key={team.team} className={`team team-${index}`}>
-            <h3>{team.team}팀 <span>{team.totalScore.toLocaleString()} PT</span></h3>
-            {team.participants.map(member => <button key={member.participantId} disabled={busy}
-              className={[swapId === member.participantId ? 'swapping' : '',
-                draggingId === member.participantId ? 'dragging' : '',
-                dropTargetId === member.participantId ? 'drop-target' : ''].filter(Boolean).join(' ')}
-              draggable={!busy}
-              aria-label={`${team.team}팀 ${positionLabels[member.assignedPosition]} ${member.name}, 자리 교체`}
-              aria-describedby={selectedForSwap ? undefined : 'position-help'}
-              aria-pressed={swapId === member.participantId} onClick={() => swap(member)}
-              onDragStart={event => {
-                if (busy) { event.preventDefault(); return; }
-                event.dataTransfer.effectAllowed = 'move';
-                event.dataTransfer.setData('text/plain', member.participantId);
-                drag.current = { participantId: member.participantId, draft };
-                setDraggingId(member.participantId);
-                setSwapId(null);
-              }}
-              onDragOver={event => {
-                if (busy || drag.current?.draft !== draft || drag.current.participantId === member.participantId) return;
-                event.preventDefault();
-                event.dataTransfer.dropEffect = 'move';
-                setDropTargetId(member.participantId);
-              }}
-              onDragLeave={event => {
-                if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
-                setDropTargetId(current => current === member.participantId ? null : current);
-              }}
-              onDrop={event => {
-                if (busy || drag.current?.draft !== draft) return;
-                event.preventDefault();
-                const sourceId = drag.current.participantId;
-                clearDrag();
-                exchange(sourceId, member.participantId);
-              }}
-              onDragEnd={clearDrag}>
-              <span>{positionLabels[member.assignedPosition]}{!member.preferredPosition && <small className="non-preferred">비선호</small>}</span>
-              <strong>{member.name}</strong>
-              <small>{member.score.toLocaleString()}</small>
-              <ArrowLeftRight size={15} />
-            </button>)}
-          </div>)}</div>
+          <TeamDraftBoard draft={draft} busy={busy} onExchange={exchange} />
           <button className="primary save" disabled={busy} onClick={() => confirm(nonPreferred > 0 || needsConsent)}>
             <Check size={17} />{nonPreferred > 0 || needsConsent ? '비선호 배정을 포함해 확정' : '이 팀으로 확정하기'}
           </button>
