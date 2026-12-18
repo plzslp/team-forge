@@ -20,3 +20,21 @@ server:
     session:
       cookie:
         secure: true
+
+# 컨테이너 내부에서만 배포 준비 상태와 DB 연결을 확인한다.
+management:
+  server:
+    address: 127.0.0.1
+    port: 8081
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db
