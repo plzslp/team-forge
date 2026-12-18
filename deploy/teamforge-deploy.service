@@ -1,0 +1,22 @@
+[Unit]
+Description=Deploy the latest healthy TeamForge image
+Requires=docker.service
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/home/ubuntu/teamforge
+Environment=TEAMFORGE_DEPLOY_DIR=/home/ubuntu/teamforge
+Environment=TEAMFORGE_IMAGE_REPOSITORY=ghcr.io/plzslp/team-forge
+Environment=TEAMFORGE_DEPLOY_TIMEOUT=240
+StateDirectory=teamforge-deploy
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/local/sbin/teamforge-deploy
+# 다운로드, 후보 기동, 이전 이미지 복구에 각각 시간을 확보한다.
+TimeoutStartSec=15min
+
+[Install]
+WantedBy=multi-user.target
