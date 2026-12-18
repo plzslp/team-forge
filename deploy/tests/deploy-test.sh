@@ -26,6 +26,13 @@ case "$1" in
         ;;
     pull)
         [[ "${MOCK_MODE:-}" != pull-failure ]] || exit 1
+        if [[ "${MOCK_MODE:-}" == pull-interrupted ]]; then
+            # 이 mock을 실행한 자신의 timeout 프로세스만 종료해 다운로드 중단을 재현한다.
+            [[ "$(readlink "/proc/$PPID/exe")" == */timeout ]] || exit 2
+            touch "$MOCK_DIR/pull-interrupted"
+            kill -TERM "$PPID"
+            exit 143
+        fi
         ;;
     image)
         printf '%s\n' "$MOCK_NEW_ID"
@@ -97,6 +104,44 @@ assert_starts 1
 [[ ! -f "$STATE_DIRECTORY/failed-digest" ]]
 echo 'PASS: explicit retry only approves the exact failed production digest'
 
+for mode in pull-failure pull-interrupted; do
+    reset_case
+    printf '%s\n' "$MOCK_DIGEST" > "$STATE_DIRECTORY/failed-digest"
+    export MOCK_MODE="$mode"
+    expect_failure --retry-failed "$MOCK_DIGEST"
+    [[ "$(cat "$STATE_DIRECTORY/failed-digest")" == "$MOCK_DIGEST" && ! -f "$STATE_DIRECTORY/pending-digest" ]]
+    if [[ "$mode" == pull-interrupted ]]; then [[ -f "$MOCK_DIR/pull-interrupted" ]]; fi
+    assert_starts 0
+    export MOCK_MODE=''
+    bash "$script"
+    assert_starts 0
+    [[ "$(cat "$STATE_DIRECTORY/failed-digest")" == "$MOCK_DIGEST" ]]
+    bash "$script" --retry-failed "$MOCK_DIGEST"
+    assert_starts 1
+    [[ ! -f "$STATE_DIRECTORY/failed-digest" ]]
+    echo "PASS: retry $mode preserves the block until a new explicit retry succeeds"
+done
+
+reset_case
+printf '%s\n' "$MOCK_DIGEST" > "$STATE_DIRECTORY/failed-digest"
+printf '%s\n' "$MOCK_DIGEST" > "$STATE_DIRECTORY/healthy-digest"
+printf '%s\n' "$MOCK_NEW_ID" > "$MOCK_DIR/image"
+bash "$script" --retry-failed "$MOCK_DIGEST"
+[[ ! -f "$STATE_DIRECTORY/failed-digest" ]]
+assert_starts 0
+echo 'PASS: explicit retry clears a leftover block only after verifying the current image is healthy'
+
+reset_case
+printf '%s\n' "$MOCK_DIGEST" > "$STATE_DIRECTORY/failed-digest"
+export MOCK_MODE=candidate-failure
+expect_failure --retry-failed "$MOCK_DIGEST"
+[[ "$(cat "$STATE_DIRECTORY/failed-digest")" == "$MOCK_DIGEST" ]]
+[[ "$(cat "$MOCK_DIR/image")" == "$MOCK_OLD_ID" ]]
+assert_starts 2
+bash "$script"
+assert_starts 2
+echo 'PASS: a failed retry remains blocked after rollback'
+
 reset_case
 printf '%s\n' "$previous_digest" > "$STATE_DIRECTORY/failed-digest"
 expect_failure --retry-failed "$previous_digest"
@@ -144,6 +189,17 @@ bash "$script"
 assert_starts 0
 [[ "$(cat "$STATE_DIRECTORY/healthy-digest")" == "$MOCK_DIGEST" ]]
 echo 'PASS: interrupted successful deploy is accepted'
+
+reset_case
+printf '%s\n' "$MOCK_DIGEST" > "$STATE_DIRECTORY/pending-digest"
+printf '%s\n' "$MOCK_OLD_ID" > "$STATE_DIRECTORY/rollback-image"
+bash "$script"
+[[ "$(cat "$STATE_DIRECTORY/failed-digest")" == "$MOCK_DIGEST" ]]
+[[ "$(cat "$MOCK_DIR/image")" == "$MOCK_OLD_ID" ]]
+assert_starts 1
+bash "$script"
+assert_starts 1
+echo 'PASS: interruption before candidate startup conservatively blocks the candidate after recovery'
 
 for saved_digest in "$previous_digest" ''; do
     reset_case

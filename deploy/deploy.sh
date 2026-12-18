@@ -126,12 +126,15 @@ if [[ -n "$retry_digest" ]]; then
         log 'ERROR: requested digest differs from production. No failure record was removed.'
         exit 1
     fi
-    rm "$state_dir/failed-digest"
 fi
-if [[ "$digest" == "$(read_state failed-digest)" ]]; then exit 0; fi
+# 명시적으로 승인한 이번 실행만 차단을 우회한다. 실패 기록은 accept까지 유지한다.
+if [[ -z "$retry_digest" && "$digest" == "$(read_state failed-digest)" ]]; then exit 0; fi
 target="$repository@$digest"
 if [[ "$digest" == "$(read_state healthy-digest)" ]]; then
-    if matches_current_image "$target" && healthy "$target"; then exit 0; fi
+    if matches_current_image "$target" && healthy "$target"; then
+        if [[ -n "$retry_digest" ]]; then accept "$digest"; fi
+        exit 0
+    fi
     log 'ERROR: current deployment is unhealthy or its image differs from recorded state. Check the application and database.'
     exit 1
 fi
