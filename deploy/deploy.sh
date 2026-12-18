@@ -5,6 +5,15 @@ deploy_dir="${TEAMFORGE_DEPLOY_DIR:-/home/ubuntu/teamforge}"
 repository="${TEAMFORGE_IMAGE_REPOSITORY:-ghcr.io/plzslp/team-forge}"
 state_dir="${STATE_DIRECTORY:-/var/lib/teamforge-deploy}"
 wait_timeout="${TEAMFORGE_DEPLOY_TIMEOUT:-240}"
+retry_digest=''
+if [[ "$#" -gt 0 ]]; then
+    if [[ "$#" -eq 2 && "$1" == --retry-failed && "$2" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+        retry_digest="$2"
+    else
+        printf 'Usage: teamforge-deploy [--retry-failed sha256:<digest>]\n' >&2
+        exit 1
+    fi
+fi
 
 log() { printf '%s %s\n' "$(date --iso-8601=seconds)" "$*"; }
 save() {
@@ -21,6 +30,14 @@ healthy() {
     container="$(compose "$1" ps -a -q app)" || return 1
     [[ -n "$container" ]] && [[ "$(docker inspect --format \
         '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$container")" == 'running healthy' ]]
+}
+matches_current_image() {
+    local expected_id container running_id
+    expected_id="$(docker image inspect --format '{{.Id}}' "$1" 2>/dev/null)" || return 1
+    container="$(compose "$1" ps -a -q app)" || return 1
+    [[ -n "$container" ]] || return 1
+    running_id="$(docker inspect --format '{{.Image}}' "$container")" || return 1
+    [[ -n "$expected_id" && "$expected_id" == "$running_id" ]]
 }
 start() {
     compose "$1" up --detach --no-build --pull never --wait --wait-timeout "$wait_timeout" app
@@ -60,17 +77,25 @@ for command in docker jq flock timeout; do command -v "$command" >/dev/null; don
 umask 077
 mkdir -p "$state_dir"
 exec 9> "$state_dir/deploy.lock"
-flock --nonblock 9 || exit 0
+if ! flock --nonblock 9; then
+    if [[ -n "$retry_digest" ]]; then log 'ERROR: another deployment is running; retry was not approved.'; exit 1; fi
+    exit 0
+fi
+
+if [[ -f "$state_dir/manual-mode" ]]; then
+    log 'ERROR: installation or manual rollback paused automatic deployment. Complete installation before resuming.'
+    exit 1
+fi
 
 # 중간에 VM이나 서비스가 종료되었다면 먼저 진행 중이던 배포를 마무리한다.
 pending="$(read_state pending-digest)"
+if [[ -n "$pending" && -n "$retry_digest" ]]; then
+    log 'ERROR: complete the pending recovery before approving a failed-image retry.'
+    exit 1
+fi
 if [[ -n "$pending" ]]; then
     target="$repository@$pending"
-    target_id="$(docker image inspect --format '{{.Id}}' "$target" 2>/dev/null || true)"
-    container="$(compose "$target" ps -a -q app)"
-    running_id=''
-    if [[ -n "$container" ]]; then running_id="$(docker inspect --format '{{.Image}}' "$container")"; fi
-    if [[ -n "$target_id" && "$running_id" == "$target_id" ]] && healthy "$target"; then
+    if matches_current_image "$target" && healthy "$target"; then
         accept "$pending"
     else
         recover
@@ -92,11 +117,22 @@ fi
 # 레지스트리 오류나 이미지 다운로드 실패 시 실행 중인 컨테이너를 건드리지 않는다.
 digest="$(timeout 60 docker buildx imagetools inspect "$repository:production" \
     --format '{{json .Manifest}}' | jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))')"
+if [[ -n "$retry_digest" ]]; then
+    if [[ "$retry_digest" != "$(read_state failed-digest)" ]]; then
+        log 'ERROR: requested digest differs from failed-digest. No failure record was removed.'
+        exit 1
+    fi
+    if [[ "$retry_digest" != "$digest" ]]; then
+        log 'ERROR: requested digest differs from production. No failure record was removed.'
+        exit 1
+    fi
+    rm "$state_dir/failed-digest"
+fi
 if [[ "$digest" == "$(read_state failed-digest)" ]]; then exit 0; fi
 target="$repository@$digest"
 if [[ "$digest" == "$(read_state healthy-digest)" ]]; then
-    if healthy "$target"; then exit 0; fi
-    log 'ERROR: current deployment is unhealthy. Check the application and database; no new image to deploy.'
+    if matches_current_image "$target" && healthy "$target"; then exit 0; fi
+    log 'ERROR: current deployment is unhealthy or its image differs from recorded state. Check the application and database.'
     exit 1
 fi
 

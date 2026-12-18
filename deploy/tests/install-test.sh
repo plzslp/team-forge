@@ -11,8 +11,10 @@ export TEST_CASE_DIR="$scratch/case"
 MOCK_ASSET_DIR="$(dirname "$installer")"
 MOCK_DIGEST="sha256:$(printf 'b%.0s' {1..64})"
 MOCK_OLD_ID="sha256:$(printf 'a%.0s' {1..64})"
+MOCK_NEW_ID="sha256:$(printf 'c%.0s' {1..64})"
+MOCK_STALE_DIGEST="sha256:$(printf 'd%.0s' {1..64})"
 release_sha="$(printf 'e%.0s' {1..40})"
-export MOCK_ASSET_DIR MOCK_DIGEST MOCK_OLD_ID
+export MOCK_ASSET_DIR MOCK_DIGEST MOCK_OLD_ID MOCK_NEW_ID MOCK_STALE_DIGEST
 export INSTALLER_RUNNER="$scratch/run-install.sh"
 export INSTALLER_RELEASE_SHA="$release_sha"
 
@@ -34,10 +36,19 @@ cat > "$scratch/bin/systemctl" <<'MOCK'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >> "$TEST_CASE_DIR/systemctl.log"
-if [[ "$1" == is-active ]]; then [[ "$MOCK_MODE" == active ]]; exit; fi
-if [[ "$1" == start ]]; then
-    # 설치 스크립트가 잠금을 놓아야 실제 자동 배포 서비스도 실행할 수 있다.
-    flock --nonblock "$TEST_CASE_DIR/state/deploy.lock" true
+if [[ "$1" == is-active ]]; then
+    if [[ "$MOCK_MODE" == active ]]; then exit 0; fi
+    [[ "$3" == teamforge-deploy.timer && -f "$TEST_CASE_DIR/timer-active" ]]
+    exit
+fi
+if [[ "$1" == daemon-reload && "$MOCK_MODE" == unit-failure ]]; then exit 1; fi
+if [[ "$1" == start ]]; then echo 'Installer must not query production through a service start'; exit 1; fi
+if [[ "$1" == disable ]]; then rm -f "$TEST_CASE_DIR/timer-active"; fi
+if [[ "$1" == enable ]]; then
+    # 타이머 활성화가 즉시 배포를 호출해도 설치 종료 전에는 앱을 교체할 수 없다.
+    if flock --nonblock "$TEST_CASE_DIR/state/deploy.lock" true; then exit 1; fi
+    [[ "$(cat "$TEST_CASE_DIR/state/healthy-digest")" == "$MOCK_DIGEST" ]]
+    [[ ! -f "$TEST_CASE_DIR/state/manual-mode" && ! -f "$TEST_CASE_DIR/state/pending-digest" ]]
     if [[ "$MOCK_MODE" == concurrent-operations ]]; then
         # 인계 시점에 별도 프로세스로 설치와 복구를 시도해 경쟁 조건을 재현한다.
         calls_before="$(wc -l < "$TEST_CASE_DIR/systemctl.log")"
@@ -45,7 +56,10 @@ if [[ "$1" == start ]]; then
         if bash "$INSTALLER_RUNNER" "$INSTALLER_RELEASE_SHA" > "$TEST_CASE_DIR/concurrent-install.log" 2>&1; then exit 1; fi
         [[ "$(wc -l < "$TEST_CASE_DIR/systemctl.log")" -eq "$calls_before" ]]
     fi
-    [[ "$MOCK_MODE" != service-failure ]] || exit 1
+    [[ "$MOCK_MODE" != timer-failure ]] || exit 1
+    if [[ "$MOCK_MODE" == production-moves ]]; then touch "$TEST_CASE_DIR/production-moved"; fi
+    touch "$TEST_CASE_DIR/timer-active"
+    TEAMFORGE_DEPLOY_DIR="$TEST_CASE_DIR/app" STATE_DIRECTORY="$TEST_CASE_DIR/state" bash "$MOCK_ASSET_DIR/deploy.sh"
 fi
 MOCK
 cat > "$scratch/bin/curl" <<'MOCK'
@@ -75,14 +89,23 @@ case "$1" in
     buildx)
         if [[ "$2" == version ]]; then exit 0; fi
         [[ "$MOCK_MODE" != registry-failure ]] || exit 1
+        printf '%s\n' "$4" >> "$TEST_CASE_DIR/registry-lookups"
         digest="$MOCK_DIGEST"
         if [[ "$MOCK_MODE" == digest-mismatch && "$4" == *:production ]]; then digest="$MOCK_OLD_ID"; fi
+        if [[ -f "$TEST_CASE_DIR/production-moved" && "$4" == *:production ]]; then digest="$MOCK_STALE_DIGEST"; fi
         printf '{"digest":"%s"}\n' "$digest"
         ;;
     inspect)
-        if [[ "$MOCK_MODE" == bad-image-id ]]; then printf 'invalid\n'; else printf '%s\n' "$MOCK_OLD_ID"; fi
+        if [[ "$3" == '{{.Image}}' ]]; then
+            if [[ "$MOCK_MODE" == bad-image-id ]]; then printf 'invalid\n'; else cat "$TEST_CASE_DIR/image"; fi
+        else
+            cat "$TEST_CASE_DIR/health"
+        fi
         ;;
-    image) [[ "$MOCK_MODE" != missing-image ]] ;;
+    image)
+        [[ "$MOCK_MODE" != missing-image ]] || exit 1
+        if [[ "${3:-}" == --format ]]; then printf '%s\n' "$MOCK_NEW_ID"; fi
+        ;;
     pull) [[ "$MOCK_MODE" != pull-failure ]] ;;
     compose)
         if [[ "$2" == version ]]; then exit 0; fi
@@ -94,6 +117,12 @@ case "$1" in
             exit 0
         fi
         printf '%s\n' "$TEAMFORGE_IMAGE" >> "$TEST_CASE_DIR/starts"
+        if [[ "$TEAMFORGE_IMAGE" == *"@$MOCK_DIGEST" && "$MOCK_MODE" != wrong-image ]]; then
+            printf '%s\n' "$MOCK_NEW_ID" > "$TEST_CASE_DIR/image"
+        else
+            printf '%s\n' "$MOCK_OLD_ID" > "$TEST_CASE_DIR/image"
+        fi
+        printf 'running healthy\n' > "$TEST_CASE_DIR/health"
         if [[ "$TEAMFORGE_IMAGE" == *"@$MOCK_DIGEST" && "$MOCK_MODE" == candidate-failure ]]; then exit 1; fi
         ;;
     *) exit 2 ;;
@@ -105,7 +134,9 @@ reset_case() {
     rm -rf "$TEST_CASE_DIR"
     mkdir -p "$TEST_CASE_DIR/app" "$TEST_CASE_DIR/systemd" "$TEST_CASE_DIR/sbin"
     printf '# old compose\n' > "$TEST_CASE_DIR/app/docker-compose.yml"
-    touch "$TEST_CASE_DIR/app/.env" "$TEST_CASE_DIR/starts" "$TEST_CASE_DIR/systemctl.log"
+    touch "$TEST_CASE_DIR/app/.env" "$TEST_CASE_DIR/starts" "$TEST_CASE_DIR/systemctl.log" "$TEST_CASE_DIR/registry-lookups"
+    printf '%s\n' "$MOCK_OLD_ID" > "$TEST_CASE_DIR/image"
+    printf 'running healthy\n' > "$TEST_CASE_DIR/health"
     export MOCK_MODE=''
 }
 expect_failure() {
@@ -114,16 +145,43 @@ expect_failure() {
 assert_not_enabled() { ! grep -q '^enable ' "$TEST_CASE_DIR/systemctl.log"; }
 
 reset_case
+# 재설치 전의 오래된 상태가 선택한 후보의 배포 기준에 섞이지 않아야 한다.
+mkdir -p "$TEST_CASE_DIR/state"
+printf '%s\n' "$MOCK_OLD_ID" > "$TEST_CASE_DIR/state/healthy-image"
+printf '%s\n' "$MOCK_STALE_DIGEST" > "$TEST_CASE_DIR/state/healthy-digest"
+printf '%s\n' "$MOCK_STALE_DIGEST" > "$TEST_CASE_DIR/state/pending-digest"
+printf '%s\n' "$MOCK_OLD_ID" > "$TEST_CASE_DIR/state/rollback-image"
+printf '%s\n' "$MOCK_STALE_DIGEST" > "$TEST_CASE_DIR/state/failed-digest"
 bash "$scratch/run-install.sh" "$release_sha"
 grep -q '^enable --now teamforge-deploy.timer$' "$TEST_CASE_DIR/systemctl.log"
 [[ -f "$TEST_CASE_DIR/systemd/teamforge-deploy.service" && -x "$TEST_CASE_DIR/sbin/teamforge-deploy" ]]
 [[ "$(cat "$TEST_CASE_DIR/app/install-backup/previous-image")" == "$MOCK_OLD_ID" ]]
 [[ "$(cat "$TEST_CASE_DIR/app/docker-compose.yml")" == '# new compose' ]]
+[[ "$(cat "$TEST_CASE_DIR/state/healthy-digest")" == "$MOCK_DIGEST" ]]
+[[ ! -f "$TEST_CASE_DIR/state/pending-digest" && ! -f "$TEST_CASE_DIR/state/failed-digest" ]]
+[[ "$(cat "$TEST_CASE_DIR/app/install-backup/deployment-state/pending-digest")" == "$MOCK_STALE_DIGEST" ]]
+[[ "$(wc -l < "$TEST_CASE_DIR/registry-lookups")" -eq 2 && "$(wc -l < "$TEST_CASE_DIR/starts")" -eq 1 ]]
 expect_failure "$release_sha"
+printf '%s\n' "$MOCK_STALE_DIGEST" > "$TEST_CASE_DIR/state/pending-digest"
 bash "$scratch/run-install.sh" rollback
 [[ "$(cat "$TEST_CASE_DIR/app/docker-compose.yml")" == '# old compose' ]]
 [[ "$(tail -n 1 "$TEST_CASE_DIR/starts")" == "$MOCK_OLD_ID" ]]
-echo 'PASS: installation, backup preservation, lock release and manual rollback'
+[[ -f "$TEST_CASE_DIR/state/manual-mode" && ! -f "$TEST_CASE_DIR/state/healthy-image" && ! -f "$TEST_CASE_DIR/state/pending-digest" ]]
+if TEAMFORGE_DEPLOY_DIR="$TEST_CASE_DIR/app" STATE_DIRECTORY="$TEST_CASE_DIR/state" bash "$MOCK_ASSET_DIR/deploy.sh"; then
+    echo 'Manual rollback must remain paused until reinstallation'; exit 1
+fi
+mv "$TEST_CASE_DIR/app/install-backup" "$TEST_CASE_DIR/first-install-backup"
+bash "$scratch/run-install.sh" "$release_sha"
+[[ "$(cat "$TEST_CASE_DIR/state/healthy-digest")" == "$MOCK_DIGEST" && ! -f "$TEST_CASE_DIR/state/manual-mode" ]]
+echo 'PASS: selected image handoff, old state archival, paused rollback and reinstallation'
+
+reset_case
+export MOCK_MODE=production-moves
+bash "$scratch/run-install.sh" "$release_sha"
+[[ -f "$TEST_CASE_DIR/production-moved" ]]
+[[ "$(cat "$TEST_CASE_DIR/state/healthy-digest")" == "$MOCK_DIGEST" ]]
+[[ "$(cat "$TEST_CASE_DIR/image")" == "$MOCK_NEW_ID" && "$(wc -l < "$TEST_CASE_DIR/registry-lookups")" -eq 2 ]]
+echo 'PASS: production changes during installation do not replace the selected image'
 
 reset_case
 export MOCK_MODE=concurrent-operations
@@ -160,12 +218,20 @@ expect_failure "$release_sha"
 assert_not_enabled
 echo 'PASS: failed first deployment restores the old Compose and image'
 
+for mode in unit-failure wrong-image; do
+    reset_case
+    export MOCK_MODE="$mode"
+    expect_failure "$release_sha"
+    assert_not_enabled
+    [[ -f "$TEST_CASE_DIR/app/install-backup/previous-image" && -f "$TEST_CASE_DIR/state/manual-mode" ]]
+    echo "PASS: $mode keeps automation paused and backup available"
+done
+
 reset_case
-export MOCK_MODE=service-failure
+export MOCK_MODE=timer-failure
 expect_failure "$release_sha"
-assert_not_enabled
-[[ -f "$TEST_CASE_DIR/app/install-backup/previous-image" ]]
-echo 'PASS: bootstrap service failure keeps the timer disabled and backup available'
+[[ ! -f "$TEST_CASE_DIR/timer-active" && -f "$TEST_CASE_DIR/state/manual-mode" ]]
+echo 'PASS: timer activation failure pauses automation'
 
 reset_case
 expect_failure invalid-sha

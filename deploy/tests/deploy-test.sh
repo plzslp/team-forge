@@ -20,6 +20,7 @@ cat > "$scratch/bin/docker" <<'MOCK'
 set -euo pipefail
 case "$1" in
     buildx)
+        printf 'lookup\n' >> "$MOCK_DIR/registry-lookups"
         [[ "${MOCK_MODE:-}" != registry-failure ]] || exit 1
         printf '{"digest":"%s"}\n' "$MOCK_DIGEST"
         ;;
@@ -57,12 +58,12 @@ chmod +x "$scratch/bin/docker"
 reset_case() {
     rm -rf "$STATE_DIRECTORY" "$MOCK_DIR"
     mkdir -p "$STATE_DIRECTORY" "$MOCK_DIR" "$TEAMFORGE_DEPLOY_DIR"
-    touch "$TEAMFORGE_DEPLOY_DIR/.env" "$TEAMFORGE_DEPLOY_DIR/docker-compose.yml" "$MOCK_DIR/starts"
+    touch "$TEAMFORGE_DEPLOY_DIR/.env" "$TEAMFORGE_DEPLOY_DIR/docker-compose.yml" "$MOCK_DIR/starts" "$MOCK_DIR/registry-lookups"
     printf '%s\n' "$MOCK_OLD_ID" > "$MOCK_DIR/image"
     printf 'running healthy\n' > "$MOCK_DIR/health"
     export MOCK_MODE=''
 }
-expect_failure() { if bash "$script"; then echo 'Expected deployment failure'; exit 1; fi; }
+expect_failure() { if bash "$script" "$@"; then echo 'Expected deployment failure'; exit 1; fi; }
 assert_starts() { [[ "$(wc -l < "$MOCK_DIR/starts")" -eq "$1" ]]; }
 
 reset_case
@@ -71,6 +72,37 @@ bash "$script"
 bash "$script"
 assert_starts 1
 echo 'PASS: successful deploy and unchanged digest'
+
+reset_case
+printf '%s\n' "$MOCK_DIGEST" > "$STATE_DIRECTORY/healthy-digest"
+expect_failure
+assert_starts 0
+echo 'PASS: equal digest does not hide a different running image'
+
+reset_case
+printf 'rollback\n' > "$STATE_DIRECTORY/manual-mode"
+printf '%s\n' "$MOCK_DIGEST" > "$STATE_DIRECTORY/pending-digest"
+expect_failure
+assert_starts 0
+[[ ! -s "$MOCK_DIR/registry-lookups" && -f "$STATE_DIRECTORY/pending-digest" ]]
+echo 'PASS: manual operation prevents stale recovery and registry lookup'
+
+reset_case
+printf '%s\n' "$MOCK_DIGEST" > "$STATE_DIRECTORY/failed-digest"
+expect_failure --retry-failed "$previous_digest"
+[[ "$(cat "$STATE_DIRECTORY/failed-digest")" == "$MOCK_DIGEST" ]]
+assert_starts 0
+bash "$script" --retry-failed "$MOCK_DIGEST"
+assert_starts 1
+[[ ! -f "$STATE_DIRECTORY/failed-digest" ]]
+echo 'PASS: explicit retry only approves the exact failed production digest'
+
+reset_case
+printf '%s\n' "$previous_digest" > "$STATE_DIRECTORY/failed-digest"
+expect_failure --retry-failed "$previous_digest"
+[[ "$(cat "$STATE_DIRECTORY/failed-digest")" == "$previous_digest" ]]
+assert_starts 0
+echo 'PASS: retry preserves failure record when production has changed'
 
 for mode in registry-failure pull-failure; do
     reset_case
@@ -152,3 +184,20 @@ reset_case
 flock "$STATE_DIRECTORY/deploy.lock" bash "$script"
 assert_starts 0
 echo 'PASS: concurrent run is skipped'
+
+reset_case
+printf '%s\n' "$MOCK_DIGEST" > "$STATE_DIRECTORY/failed-digest"
+if flock "$STATE_DIRECTORY/deploy.lock" bash "$script" --retry-failed "$MOCK_DIGEST"; then
+    echo 'Explicit retry must fail when deployment lock is held'; exit 1
+fi
+[[ -f "$STATE_DIRECTORY/failed-digest" ]]
+assert_starts 0
+echo 'PASS: explicit retry cannot approve a digest while another deployment is running'
+
+reset_case
+printf '%s\n' "$MOCK_DIGEST" > "$STATE_DIRECTORY/failed-digest"
+printf '%s\n' "$MOCK_DIGEST" > "$STATE_DIRECTORY/pending-digest"
+expect_failure --retry-failed "$MOCK_DIGEST"
+[[ -f "$STATE_DIRECTORY/failed-digest" && ! -s "$MOCK_DIR/registry-lookups" ]]
+assert_starts 0
+echo 'PASS: pending recovery must finish before an explicit retry'
