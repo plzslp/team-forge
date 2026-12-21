@@ -8,7 +8,7 @@ import ProfileEditor from './ProfileEditor';
 import { useTheme } from './useTheme';
 import { exchangeDraftMembers } from './teamDraft';
 import TeamDraftBoard from './TeamDraftBoard';
-import { resolveConfirmationAttempt, type ConfirmationAttempt } from './matchConfirmation';
+import { resolveConfirmationAttempt, sameConfirmationAssignment, type ConfirmationAttempt } from './matchConfirmation';
 
 const sections = ['팀 편성', '참가자 관리', '경기 기록'] as const;
 type Section = (typeof sections)[number];
@@ -37,7 +37,7 @@ export default function Workspace({ username, onLogout }: { username: string; on
   const [error, setError] = useState('');
   const [scrollVersion, setScrollVersion] = useState(0);
   const results = useRef<HTMLElement>(null);
-  const confirmation = useRef<ConfirmationAttempt | null>(null);
+  const confirmation = useRef(new Map<string, ConfirmationAttempt>());
   const managing = section === '참가자 관리';
   const showingHistory = section === '경기 기록';
 
@@ -51,7 +51,7 @@ export default function Workspace({ username, onLogout }: { username: string; on
   }, [scrollVersion]);
 
   function resetDraft() {
-    confirmation.current = null;
+    confirmation.current.clear();
     setDraft(null);
     setOfferNonPreferred(false);
     setNeedsConsent(false);
@@ -94,7 +94,7 @@ export default function Workspace({ username, onLogout }: { username: string; on
     const next = exchangeDraftMembers(draft, sourceId, targetId, selected);
     if (next === draft) return;
     setDraft(next);
-    setNeedsConsent(false);
+    if (!sameConfirmationAssignment(game, draft, next)) setNeedsConsent(false);
     clearMessages();
   }
 
@@ -103,10 +103,10 @@ export default function Workspace({ username, onLogout }: { username: string; on
     clearMessages();
     setBusy(true);
     try {
-      confirmation.current = resolveConfirmationAttempt(
+      const attempt = resolveConfirmationAttempt(
         confirmation.current, game, draft, allowNonPreferredPositions, createConfirmationKey,
       );
-      await api.confirm(game, draft, allowNonPreferredPositions, confirmation.current.key);
+      await api.confirm(game, draft, allowNonPreferredPositions, attempt.key);
       resetDraft();
       setSelected([]);
       setSection('경기 기록');
