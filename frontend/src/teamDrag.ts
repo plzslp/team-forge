@@ -16,3 +16,11 @@ export function findDropSlot(areas: DropArea[], point: DragPoint, sourceSlotId: 
 export function canCommitDrop(snapshot: Preview, current: Preview, busy: boolean) {
   return snapshot === current && !busy;
 }
+
+export function shouldCancelCaptureLoss(
+  event: { target: EventTarget | null; currentTarget: EventTarget | null; pointerId: number },
+  activePointerId: number | undefined,
+  active: boolean,
+) {
+  return active && event.target === event.currentTarget && event.pointerId === activePointerId;
+}

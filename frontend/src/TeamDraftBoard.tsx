@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 
 import { GripVertical } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { positionLabels, type DraftMember, type Preview } from './domain';
-import { canCommitDrop, findDropSlot, hasDragDistance, type DragPoint } from './teamDrag';
+import { canCommitDrop, findDropSlot, hasDragDistance, shouldCancelCaptureLoss, type DragPoint } from './teamDrag';
 import './TeamDraftBoard.css';
 
 type DragSession = {
@@ -185,7 +185,9 @@ export default function TeamDraftBoard({ draft, busy, onExchange }: Props) {
     <div className="teams draft-teams" ref={root} onPointerMove={move}
       onPointerUp={event => { if (event.pointerId === session.current?.pointerId) finish(false, { x: event.clientX, y: event.clientY }); }}
       onPointerCancel={event => { if (event.pointerId === session.current?.pointerId) finish(true); }}
-      onLostPointerCapture={() => { if (session.current?.active) finish(true); }}>
+      onLostPointerCapture={event => {
+        if (shouldCancelCaptureLoss(event, session.current?.pointerId, session.current?.active ?? false)) finish(true);
+      }}>
       {draft.teams.map((team, teamIndex) => <div className={`draft-team draft-team-${teamIndex}`} key={team.team}>
         <h3>{team.team}팀 <span>{team.totalScore.toLocaleString()} PT</span></h3>
         {team.participants.map((member, index) => {

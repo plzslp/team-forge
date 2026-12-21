@@ -8,6 +8,7 @@ import ProfileEditor from './ProfileEditor';
 import { useTheme } from './useTheme';
 import { exchangeDraftMembers } from './teamDraft';
 import TeamDraftBoard from './TeamDraftBoard';
+import { resolveConfirmationAttempt, type ConfirmationAttempt } from './matchConfirmation';
 
 const sections = ['팀 편성', '참가자 관리', '경기 기록'] as const;
 type Section = (typeof sections)[number];
@@ -36,7 +37,7 @@ export default function Workspace({ username, onLogout }: { username: string; on
   const [error, setError] = useState('');
   const [scrollVersion, setScrollVersion] = useState(0);
   const results = useRef<HTMLElement>(null);
-  const confirmation = useRef<{ draft: Preview; allowNonPreferredPositions: boolean; key: string } | null>(null);
+  const confirmation = useRef<ConfirmationAttempt | null>(null);
   const managing = section === '참가자 관리';
   const showingHistory = section === '경기 기록';
 
@@ -92,7 +93,6 @@ export default function Workspace({ username, onLogout }: { username: string; on
     if (!draft || busy) return;
     const next = exchangeDraftMembers(draft, sourceId, targetId, selected);
     if (next === draft) return;
-    confirmation.current = null;
     setDraft(next);
     setNeedsConsent(false);
     clearMessages();
@@ -103,9 +103,9 @@ export default function Workspace({ username, onLogout }: { username: string; on
     clearMessages();
     setBusy(true);
     try {
-      if (confirmation.current?.draft !== draft || confirmation.current.allowNonPreferredPositions !== allowNonPreferredPositions) {
-        confirmation.current = { draft, allowNonPreferredPositions, key: createConfirmationKey() };
-      }
+      confirmation.current = resolveConfirmationAttempt(
+        confirmation.current, game, draft, allowNonPreferredPositions, createConfirmationKey,
+      );
       await api.confirm(game, draft, allowNonPreferredPositions, confirmation.current.key);
       resetDraft();
       setSelected([]);
