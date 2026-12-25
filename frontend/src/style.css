@@ -575,6 +575,18 @@ h1 {
   border-color: var(--blue);
   background: #dce9ff;
 }
+.team button[draggable='true'] {
+  cursor: grab;
+}
+.team button.dragging {
+  opacity: 0.45;
+  cursor: grabbing;
+}
+.team button.drop-target {
+  outline: 2px dashed var(--blue);
+  outline-offset: -3px;
+  border-color: var(--blue);
+}
 .team button span {
   color: #7f8c99;
   font-size: 11px;

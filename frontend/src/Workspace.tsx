@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeftRight, Check, LogOut, Moon, Shuffle, Sun, Swords, X } from 'lucide-react';
+import { Check, LogOut, Moon, Shuffle, Sun, Swords, X } from 'lucide-react';
 import { api, ApiError, errorMessage } from './api';
-import { games, positionLabels, type DraftMember, type Game, type Participant, type Preview, type Profile, type ProfileSummary } from './domain';
+import { games, positionLabels, type Game, type Participant, type Preview, type Profile, type ProfileSummary } from './domain';
 import MatchHistory from './MatchRecord';
 import ParticipantRoster from './ParticipantRoster';
 import ProfileEditor from './ProfileEditor';
 import { useTheme } from './useTheme';
+import { exchangeDraftMembers } from './teamDraft';
+import TeamDraftBoard from './TeamDraftBoard';
+import { resolveConfirmationAttempt, sameConfirmationAssignment, type ConfirmationAttempt } from './matchConfirmation';
 
 const sections = ['팀 편성', '참가자 관리', '경기 기록'] as const;
 type Section = (typeof sections)[number];
@@ -25,7 +28,6 @@ export default function Workspace({ username, onLogout }: { username: string; on
   const [game, setGame] = useState<Game>('LOL');
   const [selected, setSelected] = useState<ProfileSummary[]>([]);
   const [draft, setDraft] = useState<Preview | null>(null);
-  const [swapId, setSwapId] = useState<string | null>(null);
   const [offerNonPreferred, setOfferNonPreferred] = useState(false);
   const [needsConsent, setNeedsConsent] = useState(false);
   const [editor, setEditor] = useState<{ participant?: Participant } | null>(null);
@@ -35,7 +37,7 @@ export default function Workspace({ username, onLogout }: { username: string; on
   const [error, setError] = useState('');
   const [scrollVersion, setScrollVersion] = useState(0);
   const results = useRef<HTMLElement>(null);
-  const confirmation = useRef<{ draft: Preview; allowNonPreferredPositions: boolean; key: string } | null>(null);
+  const confirmation = useRef(new Map<string, ConfirmationAttempt>());
   const managing = section === '참가자 관리';
   const showingHistory = section === '경기 기록';
 
@@ -49,9 +51,8 @@ export default function Workspace({ username, onLogout }: { username: string; on
   }, [scrollVersion]);
 
   function resetDraft() {
-    confirmation.current = null;
+    confirmation.current.clear();
     setDraft(null);
-    setSwapId(null);
     setOfferNonPreferred(false);
     setNeedsConsent(false);
   }
@@ -88,32 +89,12 @@ export default function Workspace({ username, onLogout }: { username: string; on
     }
   }
 
-  function swap(member: DraftMember) {
+  function exchange(sourceId: string, targetId: string) {
     if (!draft || busy) return;
-    const from = draft.teams.find(team => team.participants.some(item => item.participantId === swapId));
-    const to = draft.teams.find(team => team.participants.some(item => item.participantId === member.participantId));
-    if (!from || from === to) {
-      setSwapId(swapId === member.participantId ? null : member.participantId);
-      return;
-    }
-    const other = from.participants.find(item => item.participantId === swapId);
-    if (!other) return;
-
-    // 상대 팀의 자리에 배정해 두 팀의 포지션 구성을 유지한다.
-    function move(player: DraftMember, slot: DraftMember): DraftMember {
-      const assignedPosition = slot.assignedPosition;
-      const profile = selected.find(item => item.participantId === player.participantId);
-      return { ...player, assignedPosition, preferredPosition: assignedPosition === player.assignedPosition
-        ? player.preferredPosition : profile?.preferredPositions.includes(assignedPosition) ?? false };
-    }
-    const teams = draft.teams.map(team => {
-      const participants = team.participants.map(item => item.participantId === other.participantId
-        ? move(member, item) : item.participantId === member.participantId ? move(other, item) : item);
-      return { ...team, participants, totalScore: participants.reduce((sum, item) => sum + item.score, 0) };
-    });
-    setDraft({ ...draft, teams, warnings: [] });
-    setSwapId(null);
-    setNeedsConsent(false);
+    const next = exchangeDraftMembers(draft, sourceId, targetId, selected);
+    if (next === draft) return;
+    setDraft(next);
+    if (!sameConfirmationAssignment(game, draft, next)) setNeedsConsent(false);
     clearMessages();
   }
 
@@ -122,10 +103,10 @@ export default function Workspace({ username, onLogout }: { username: string; on
     clearMessages();
     setBusy(true);
     try {
-      if (confirmation.current?.draft !== draft || confirmation.current.allowNonPreferredPositions !== allowNonPreferredPositions) {
-        confirmation.current = { draft, allowNonPreferredPositions, key: createConfirmationKey() };
-      }
-      await api.confirm(game, draft, allowNonPreferredPositions, confirmation.current.key);
+      const attempt = resolveConfirmationAttempt(
+        confirmation.current, game, draft, allowNonPreferredPositions, createConfirmationKey,
+      );
+      await api.confirm(game, draft, allowNonPreferredPositions, attempt.key);
       resetDraft();
       setSelected([]);
       setSection('경기 기록');
@@ -168,7 +149,6 @@ export default function Workspace({ username, onLogout }: { username: string; on
   }
 
   const nonPreferred = draft?.teams.flatMap(team => team.participants).filter(member => !member.preferredPosition).length ?? 0;
-  const selectedForSwap = draft?.teams.flatMap(team => team.participants).find(member => member.participantId === swapId);
 
   return <div className="shell">
     <header className="site-header">
@@ -214,24 +194,7 @@ export default function Workspace({ username, onLogout }: { username: string; on
             </div>
             <button className="secondary" disabled={busy} onClick={() => generate(false)}><Shuffle size={16} />다시 계산</button>
           </div>
-          {selectedForSwap ? <div className="swap-notice" role="status">
-            <strong>{selectedForSwap.name}</strong> 선택됨. 반대 팀 선수를 선택하세요.
-            <button className="secondary" onClick={() => setSwapId(null)}>교체 취소</button>
-          </div> : <p className="position-hint">양쪽 팀에서 선수 한 명씩 선택하면 자리를 교체합니다.</p>}
-          {nonPreferred > 0 && <p className="position-warning">
-            {draft.warnings[0] ?? `선호하지 않는 포지션에 ${nonPreferred}명이 배정됐습니다.`}
-          </p>}
-          <div className="teams">{draft.teams.map((team, index) => <div key={team.team} className={`team team-${index}`}>
-            <h3>{team.team}팀 <span>{team.totalScore.toLocaleString()} PT</span></h3>
-            {team.participants.map(member => <button key={member.participantId} disabled={busy}
-              className={swapId === member.participantId ? 'swapping' : ''}
-              aria-pressed={swapId === member.participantId} onClick={() => swap(member)}>
-              <span>{positionLabels[member.assignedPosition]}{!member.preferredPosition && <small className="non-preferred">비선호</small>}</span>
-              <strong>{member.name}</strong>
-              <small>{member.score.toLocaleString()}</small>
-              <ArrowLeftRight size={15} />
-            </button>)}
-          </div>)}</div>
+          <TeamDraftBoard draft={draft} busy={busy} onExchange={exchange} />
           <button className="primary save" disabled={busy} onClick={() => confirm(nonPreferred > 0 || needsConsent)}>
             <Check size={17} />{nonPreferred > 0 || needsConsent ? '비선호 배정을 포함해 확정' : '이 팀으로 확정하기'}
           </button>
