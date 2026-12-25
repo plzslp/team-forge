@@ -1,5 +1,8 @@
 package com.example.teamforge.auth.config;
 
+import com.example.teamforge.auth.filter.LoginRateLimitFilter;
+import com.example.teamforge.auth.service.LoginClientIpResolver;
+import com.example.teamforge.auth.service.LoginRateLimiter;
 import jakarta.servlet.DispatcherType;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -19,13 +22,17 @@ import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
+import org.springframework.security.web.csrf.CsrfFilter;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.savedrequest.HttpSessionRequestCache;
 import org.springframework.security.web.util.matcher.AnyRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.time.Clock;
 
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties(SharedAccountProperties.class)
+@EnableConfigurationProperties({SharedAccountProperties.class, LoginRateLimitProperties.class})
 public class SecurityConfig {
     @Bean
     PasswordEncoder passwordEncoder() {
@@ -41,7 +48,18 @@ public class SecurityConfig {
     }
 
     @Bean
-    SecurityFilterChain applicationSecurity(HttpSecurity http) throws Exception {
+    LoginRateLimiter loginRateLimiter(LoginRateLimitProperties properties) {
+        return new LoginRateLimiter(properties, Clock.systemUTC());
+    }
+
+    @Bean
+    LoginClientIpResolver loginClientIpResolver(LoginRateLimitProperties properties) {
+        return new LoginClientIpResolver(properties);
+    }
+
+    @Bean
+    SecurityFilterChain applicationSecurity(HttpSecurity http, LoginRateLimiter limiter,
+            LoginClientIpResolver clientIpResolver, JsonMapper jsonMapper) throws Exception {
         RequestMatcher api = PathPatternRequestMatcher.withDefaults().matcher("/api/**");
         HttpSessionRequestCache pages = new HttpSessionRequestCache();
         pages.setRequestMatcher(request -> "GET".equals(request.getMethod()) && !api.matches(request));
@@ -58,6 +76,7 @@ public class SecurityConfig {
                         .defaultAuthenticationEntryPointFor(
                                 new LoginUrlAuthenticationEntryPoint("/login"), AnyRequestMatcher.INSTANCE))
                 .requestCache(cache -> cache.requestCache(pages))
+                .addFilterBefore(new LoginRateLimitFilter(limiter, clientIpResolver, jsonMapper), CsrfFilter.class)
                 .formLogin(login -> login.defaultSuccessUrl("/swagger-ui.html").permitAll())
                 .logout(Customizer.withDefaults())
                 .csrf(csrf -> csrf.spa())
