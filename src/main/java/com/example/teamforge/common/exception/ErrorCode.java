@@ -14,6 +14,7 @@ public enum ErrorCode {
     DATA_CONFLICT(HttpStatus.CONFLICT, "데이터 제약으로 요청을 처리할 수 없습니다."),
     CONCURRENT_MODIFICATION(HttpStatus.CONFLICT, "데이터가 변경되었습니다. 새로 조회한 뒤 다시 시도하세요."),
     INTERNAL_SERVER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "서버 오류가 발생했습니다."),
+    LOGIN_RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS, "로그인 시도가 너무 많습니다. 잠시 후 다시 시도하세요."),
 
     INVALID_PARTICIPANT_NAME(HttpStatus.BAD_REQUEST, "이름은 공백이 아닌 1~20자여야 합니다."),
     PARTICIPANT_DELETED(HttpStatus.CONFLICT, "삭제된 참여자는 수정할 수 없습니다."),

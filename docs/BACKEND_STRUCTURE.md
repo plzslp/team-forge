@@ -9,7 +9,7 @@ TeamForge 백엔드는 Java 17과 Spring Boot를 사용하는 단일 Gradle 프�
 | `match` | 팀 편성, 경기 확정과 스냅샷 저장, 결과 입력·조회 |
 | `external.riot` | WebClient 기반 Riot 계정·솔로랭크 조회 |
 | `common.exception` | 공통 오류 응답 |
-| `auth` | 공유 계정 로그인과 세션·CSRF 보호 |
+| `auth` | 공유 계정 로그인, 세션·CSRF 보호, IP별 로그인 요청 제한 |
 
 기본 `dev` 프로필은 메모리 H2와 로컬 H2 Console을 사용합니다. `prod`는 `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`로 외부 MySQL에 연결합니다. Flyway는 `dev`에서 `db/migration`, `prod`에서 `db/mysql`의 스키마를 적용하고 JPA는 매핑을 검증합니다. 운영 DB에는 JDBC URL에 지정할 스키마와 Flyway 적용 권한을 가진 계정을 먼저 만듭니다.
 
@@ -18,6 +18,8 @@ TeamForge 백엔드는 Java 17과 Spring Boot를 사용하는 단일 Gradle 프�
 `/login`에서 공유 계정으로 로그인하면 세션으로 API에 접근할 수 있습니다. `GET /api/auth/me`는 로그인한 계정을 반환하고, `GET /api/auth/csrf`는 변경 요청에 필요한 `XSRF-TOKEN` 쿠키를 준비합니다. 변경 요청과 `POST /logout`에는 쿠키 값을 `X-XSRF-TOKEN` 헤더로 보냅니다. Swagger UI는 로그인 후 이 헤더를 자동으로 붙입니다.
 
 `TEAMFORGE_AUTH_USERNAME`과 `TEAMFORGE_AUTH_PASSWORD`를 환경 변수로 설정합니다. 서버 시작 시 비밀번호를 BCrypt로 해싱해 메모리 계정에 등록합니다. 개발 환경은 루트 `.env`에서도 값을 읽습니다. 계정 설정이 없으면 서버가 시작되지 않습니다. 공유 비밀번호를 교체할 때는 환경 변수를 갱신하고 서버를 재시작해 기존 세션을 종료합니다.
+
+`POST /login`은 성공·실패에 관계없이 IP별 최근 1분에 10회까지 허용합니다. CSRF 거절도 요청 수에 포함되며, 초과 시 인증 처리 전에 `429 LOGIN_RATE_LIMITED`와 초 단위 `Retry-After`를 반환합니다. 기존 세션의 API 사용에는 적용하지 않습니다. 이력은 단일 JVM 메모리에 저장돼 재시작 시 초기화됩니다. 신뢰한 직접 연결 프록시에서 온 요청만 `X-Forwarded-For`를 사용합니다. [운영 프록시 설정과 적용 절차](../deploy/LOGIN_RATE_LIMIT.md)
 
 요청과 응답의 전체 스키마는 [Swagger UI](http://127.0.0.1:8080/swagger-ui.html)에서 확인할 수 있습니다.
 

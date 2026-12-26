@@ -6,6 +6,9 @@ build/
 !**/src/test/**/build/
 .env
 
+### Local UI prototypes ###
+/frontend/prototypes/
+
 ### STS ###
 .apt_generated
 .classpath

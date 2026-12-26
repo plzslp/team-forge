@@ -14,8 +14,15 @@ teamforge:
   auth:
     username: ${TEAMFORGE_AUTH_USERNAME:}
     password: ${TEAMFORGE_AUTH_PASSWORD:}
+    rate-limit:
+      max-requests: 10
+      window: 1m
+      max-clients: 10000
+      trusted-proxies: ${TEAMFORGE_AUTH_TRUSTED_PROXIES:127.0.0.1/32,::1/128}
 
 server:
+  # 로그인 IP 판별은 직접 연결한 프록시를 확인한 뒤 별도로 수행한다.
+  forward-headers-strategy: none
   servlet:
     session:
       cookie:
