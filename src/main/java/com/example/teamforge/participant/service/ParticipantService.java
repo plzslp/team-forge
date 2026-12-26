@@ -2,6 +2,7 @@ package com.example.teamforge.participant.service;
 
 import com.example.teamforge.common.exception.BusinessException;
 import com.example.teamforge.common.exception.ErrorCode;
+import com.example.teamforge.participant.dto.request.ParticipantPageRequest;
 import com.example.teamforge.participant.dto.response.ParticipantResponse;
 import com.example.teamforge.participant.dto.response.ParticipantPageResponse;
 import com.example.teamforge.participant.entity.Participant;
@@ -9,6 +10,7 @@ import com.example.teamforge.participant.repository.ParticipantRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
@@ -27,13 +29,17 @@ public class ParticipantService {
         return ParticipantResponse.from(participant);
     }
 
-    public ParticipantPageResponse findAll(int page, int size) {
+    public ParticipantPageResponse findAll(ParticipantPageRequest request) {
+        int page = request.getPage();
+        int size = request.getSize();
         // JPA 조회 offset은 int 범위이므로 넘치는 요청을 DB 호출 전에 거절한다.
         if (page < 0 || size < 1 || size > 100 || (long) page * size > Integer.MAX_VALUE) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
+        Sort sort = Sort.by(Sort.Direction.valueOf(request.getDirection().name()), "name")
+                .and(Sort.by("id"));
         return ParticipantPageResponse.from(participantRepository
-                .findAllByDeletedAtIsNullOrderByNameAscIdAsc(PageRequest.of(page, size))
+                .findAllByDeletedAtIsNull(PageRequest.of(page, size, sort))
                 .map(ParticipantResponse::from));
     }
 

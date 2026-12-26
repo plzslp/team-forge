@@ -15,7 +15,7 @@ import java.util.UUID;
 
 public interface ParticipantRepository extends JpaRepository<Participant, UUID> {
 
-    Page<Participant> findAllByDeletedAtIsNullOrderByNameAscIdAsc(Pageable pageable);
+    Page<Participant> findAllByDeletedAtIsNull(Pageable pageable);
 
     Optional<Participant> findByIdAndDeletedAtIsNull(UUID id);
 

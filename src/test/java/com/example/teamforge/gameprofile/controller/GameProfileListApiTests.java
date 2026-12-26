@@ -116,6 +116,33 @@ class GameProfileListApiTests {
     }
 
     @Test
+    void sortsFilteredProfilesByEffectiveScoreBeforePagination() throws Exception {
+        saveProfile("TopA", Game.LOL, 900, 0, Set.of(Position.LOL_TOP));
+        saveProfile("TopB", Game.LOL, 100, null, Set.of(Position.LOL_TOP));
+        saveProfile("TopC", Game.LOL, 10, 500, Set.of(Position.LOL_TOP));
+        saveProfile("Other", Game.LOL, 700, null, Set.of(Position.LOL_TOP));
+        flushAndClear();
+
+        for (String direction : List.of("ASC", "DESC")) {
+            List<Integer> scores = direction.equals("ASC") ? List.of(0, 100, 500) : List.of(500, 100, 0);
+            for (int page = 0; page < scores.size(); page++) {
+                mvc.perform(get("/api/game-profiles").param("game", "LOL").param("keyword", "Top")
+                                .param("position", "LOL_TOP").param("sortBy", "SCORE").param("direction", direction)
+                                .param("page", String.valueOf(page)).param("size", "1"))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.totalElements").value(3))
+                        .andExpect(jsonPath("$.content[0].effectiveScore").value(scores.get(page)));
+            }
+        }
+    }
+
+    @Test
+    void rejectsUnsupportedProfileSort() throws Exception {
+        mvc.perform(get("/api/game-profiles").param("game", "LOL").param("sortBy", "CREATED_AT"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void paginationHasStableIdOrderAccurateFilteredTotalsAndEmptyLastPage() throws Exception {
         // given: 복수 포지션이 있는 동명이인과 필터에서 제외되는 참여자를 준비한다.
         IntStream.range(0, 3).forEach(i -> saveProfile("Same", Game.LOL, 1000, null,
@@ -124,10 +151,10 @@ class GameProfileListApiTests {
         flushAndClear();
         List<UUID> ids = em.createQuery("select p.id from Participant p where p.name = 'Same' order by p.id", UUID.class)
                 .getResultList();
-        // when / then: 동일 이름은 ID순이며 sort 입력은 고정 정렬을 변경하지 않는다.
+        // when / then: 이름 내림차순에서도 동일 이름은 ID 오름차순이다.
         for (int page = 0; page < 3; page++) {
             mvc.perform(get("/api/game-profiles").param("game", "LOL").param("position", "LOL_TOP")
-                            .param("page", String.valueOf(page)).param("size", "1").param("sort", "name,desc"))
+                            .param("page", String.valueOf(page)).param("size", "1").param("direction", "DESC"))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.content", hasSize(1)))
                     .andExpect(jsonPath("$.content[0].participantId").value(ids.get(page).toString()))
                     .andExpect(jsonPath("$.totalElements").value(3))

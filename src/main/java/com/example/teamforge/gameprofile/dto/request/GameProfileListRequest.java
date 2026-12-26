@@ -2,6 +2,7 @@ package com.example.teamforge.gameprofile.dto.request;
 
 import com.example.teamforge.gameprofile.entity.Game;
 import com.example.teamforge.gameprofile.entity.Position;
+import com.example.teamforge.common.dto.SortDirection;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Max;
@@ -35,6 +36,18 @@ public class GameProfileListRequest {
     @Max(100)
     @Schema(description = "페이지 크기", defaultValue = "20", minimum = "1", maximum = "100")
     private Integer size = 20;
+
+    public enum SortBy {
+        NAME, SCORE
+    }
+
+    @NotNull
+    @Schema(description = "이름 또는 표시 점수(수동 점수 우선)", defaultValue = "NAME")
+    private SortBy sortBy = SortBy.NAME;
+
+    @NotNull
+    @Schema(description = "정렬 방향. 동률은 참가자 ID 오름차순", defaultValue = "ASC")
+    private SortDirection direction = SortDirection.ASC;
 
     public void setKeyword(String keyword) {
         this.keyword = keyword == null ? null : keyword.strip();
