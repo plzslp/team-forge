@@ -1,7 +1,9 @@
 import type { Game, Match, Participant, Preview, Profile, ProfileInput, ResultInput } from './domain';
+import { parseRetryAfter } from './loginRateLimit';
 
 export class ApiError extends Error {
-  constructor(readonly status: number, readonly code?: string, message = '요청을 처리하지 못했습니다.') {
+  constructor(readonly status: number, readonly code?: string, message = '요청을 처리하지 못했습니다.',
+    readonly retryAfterSeconds?: number) {
     super(message);
   }
 }
@@ -18,7 +20,7 @@ async function requestError(response: Response) {
     ? await response.json().catch(() => null) : null;
   return new ApiError(response.status, error?.code, error?.message ??
     (response.status === 403 ? '요청이 거절됐습니다. 페이지를 새로고침한 뒤 다시 시도하세요.'
-      : '서버가 요청을 처리할 수 없습니다. 잠시 후 다시 시도하세요.'));
+      : '서버가 요청을 처리할 수 없습니다. 잠시 후 다시 시도하세요.'), parseRetryAfter(response.headers.get('Retry-After')));
 }
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {

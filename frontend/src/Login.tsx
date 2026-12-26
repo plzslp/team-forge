@@ -1,6 +1,7 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowRight } from 'lucide-react';
-import { errorMessage, signIn } from './api';
+import { ApiError, errorMessage, signIn } from './api';
+import { loginRetryRemaining } from './loginRateLimit';
 import './login.css';
 
 export default function Login({ onLogin }: { onLogin: (account: { username: string }) => void }) {
@@ -9,16 +10,34 @@ export default function Login({ onLogin }: { onLogin: (account: { username: stri
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [retryAt, setRetryAt] = useState(0);
+  const [now, setNow] = useState(Date.now);
+  const retryRemaining = loginRetryRemaining(retryAt, now);
+
+  useEffect(() => {
+    if (!retryAt) return;
+    const timer = window.setInterval(() => {
+      const current = Date.now();
+      setNow(current);
+      if (current >= retryAt) { setRetryAt(0); setError(''); }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [retryAt]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || retryRemaining > 0) return;
     setBusy(true);
     setError('');
     try {
       onLogin(await signIn(username.trim(), password));
     } catch (cause) {
       setError(errorMessage(cause));
+      if (cause instanceof ApiError && cause.status === 429) {
+        const current = Date.now();
+        setNow(current);
+        setRetryAt(current + (cause.retryAfterSeconds ?? 60) * 1000);
+      }
     } finally {
       setPassword('');
       setBusy(false);
@@ -54,8 +73,8 @@ export default function Login({ onLogin }: { onLogin: (account: { username: stri
                 onClick={() => setShowPassword(value => !value)}>{showPassword ? '숨기기' : '표시'}</button>
             </div>
             {error && <p className="form-error" role="alert">{error}</p>}
-            <button className="primary login-submit" type="submit" disabled={busy || !username.trim() || !password}>
-              {busy ? '로그인 중…' : '로그인'} <ArrowRight size={17} />
+            <button className="primary login-submit" type="submit" disabled={busy || retryRemaining > 0 || !username.trim() || !password}>
+              {busy ? '로그인 중…' : retryRemaining > 0 ? `${retryRemaining}초 후 재시도` : '로그인'} <ArrowRight size={17} />
             </button>
           </form>
         </section>
