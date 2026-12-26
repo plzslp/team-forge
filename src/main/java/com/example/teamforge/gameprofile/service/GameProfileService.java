@@ -5,6 +5,7 @@ import com.example.teamforge.common.exception.ErrorCode;
 import com.example.teamforge.gameprofile.dto.request.GameProfileListRequest;
 import com.example.teamforge.gameprofile.dto.response.GameProfileListResponse;
 import com.example.teamforge.gameprofile.dto.GameProfileListRow;
+import com.example.teamforge.common.dto.SortDirection;
 import com.example.teamforge.gameprofile.dto.response.GameProfilePageResponse;
 import com.example.teamforge.gameprofile.dto.request.GameProfileRequest;
 import com.example.teamforge.gameprofile.dto.response.GameProfileResponse;
@@ -41,7 +42,9 @@ public class GameProfileService {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
         Page<GameProfileListRow> rows = gameProfileRepository.findActiveList(request.getGame(),
-                searchPattern(request.getKeyword()), request.getPosition(), PageRequest.of(page, size));
+                searchPattern(request.getKeyword()), request.getPosition(),
+                request.getSortBy() == GameProfileListRequest.SortBy.SCORE,
+                request.getDirection() == SortDirection.DESC, PageRequest.of(page, size));
         if (rows.isEmpty()) {
             return new GameProfilePageResponse(List.of(), page, size, rows.getTotalElements(), rows.getTotalPages());
         }

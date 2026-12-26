@@ -51,7 +51,7 @@ public class ParticipantController extends ParticipantApi {
     @Override
     @GetMapping(produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<ParticipantPageResponse> findAll(@Valid @ModelAttribute ParticipantPageRequest request) {
-        return ResponseEntity.ok(participantService.findAll(request.getPage(), request.getSize()));
+        return ResponseEntity.ok(participantService.findAll(request));
     }
 
     @Override
