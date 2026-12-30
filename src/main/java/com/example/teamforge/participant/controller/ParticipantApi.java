@@ -47,7 +47,7 @@ public abstract class ParticipantApi {
     })
     public abstract ResponseEntity<ParticipantResponse> register(ParticipantCreateRequest request);
 
-    @Operation(summary = "참여자 목록 조회", description = "삭제되지 않은 참여자를 이름, ID 오름차순으로 페이징 조회합니다. "
+    @Operation(summary = "참여자 목록 조회", description = "삭제되지 않은 참여자를 이름순으로 정렬해 페이징합니다. "
             + "page는 0부터 시작하고 기본값은 0, size는 1~100이며 기본값은 20입니다. "
             + "기본값은 파라미터 생략 시에만 적용하며 빈 값은 400을 반환합니다. "
             + "마지막 페이지를 넘으면 content는 빈 배열이며, page × size가 int 범위를 넘으면 400을 반환합니다.")

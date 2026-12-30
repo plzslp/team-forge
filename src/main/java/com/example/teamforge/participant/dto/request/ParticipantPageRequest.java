@@ -1,5 +1,6 @@
 package com.example.teamforge.participant.dto.request;
 
+import com.example.teamforge.common.dto.SortDirection;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -22,4 +23,8 @@ public class ParticipantPageRequest {
     @Max(100)
     @Schema(description = "페이지 크기", defaultValue = "20", minimum = "1", maximum = "100")
     private Integer size = 20;
+
+    @NotNull
+    @Schema(description = "정렬 방향. 동률은 참가자 ID 오름차순", defaultValue = "ASC")
+    private SortDirection direction = SortDirection.ASC;
 }

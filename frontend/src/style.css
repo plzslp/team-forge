@@ -299,6 +299,23 @@ h1 {
   height: 32px;
   border-block: 1px solid var(--line);
 }
+.sort-button {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 30px;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  white-space: nowrap;
+}
+.sort-button:nth-child(3) {
+  justify-content: flex-end;
+}
+.sort-button:hover,
+.sort-button[aria-pressed="true"] {
+  color: var(--blue);
+}
 .list-head span:nth-child(3) {
   text-align: right;
 }

@@ -170,6 +170,16 @@ class ParticipantApiTests {
     }
 
     @Test
+    void nameDescendingAndInvalidSorting() throws Exception {
+        em.persist(Participant.register("A"));
+        em.persist(Participant.register("B"));
+        mvc.perform(get("/api/participants").param("direction", "DESC"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].name").value("B"));
+        mvc.perform(get("/api/participants").param("direction", "INVALID")).andExpect(status().isBadRequest());
+    }
+
+    @Test
     void sameNamesHaveStableIdOrderEvenWithSortParameter() throws Exception {
         // given: 동일한 이름을 가진 참여자를 저장하고 DB의 ID 오름차순을 확인한다.
         em.persist(Participant.register("동명이인"));

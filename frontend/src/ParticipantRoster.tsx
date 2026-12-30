@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, Pencil, Plus, Search } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, Check, Pencil, Plus, Search } from 'lucide-react';
 import { errorMessage } from './api';
 import { positionLabels, positions, type Game, type Page, type Participant, type Position, type ProfileSummary } from './domain';
 import PageControls from './PageControls';
@@ -21,10 +21,15 @@ export default function ParticipantRoster({ game, managing, selected, revision, 
   const [keyword, setKeyword] = useState('');
   const [position, setPosition] = useState<Position | ''>('');
   const [page, setPage] = useState(0);
+  const [directorySort, setDirectorySort] = useState('NAME:ASC');
+  const [profileSort, setProfileSort] = useState('NAME:ASC');
   const [retry, setRetry] = useState(0);
   const allParticipants = managing && directory;
-  const query = new URLSearchParams({ page: String(page), size: '10' });
+  const sort = allParticipants ? directorySort : profileSort;
+  const [sortBy, direction] = sort.split(':');
+  const query = new URLSearchParams({ page: String(page), size: '10', direction });
   if (!allParticipants) {
+    query.set('sortBy', sortBy);
     query.set('game', game);
     if (keyword.trim()) query.set('keyword', keyword.trim());
     if (position) query.set('position', position);
@@ -35,6 +40,26 @@ export default function ParticipantRoster({ game, managing, selected, revision, 
   useEffect(() => {
     if (data && page >= data.totalPages && page > 0) setPage(Math.max(0, data.totalPages - 1));
   }, [data, page]);
+
+  function sortButton(field: 'NAME' | 'SCORE', label: string) {
+    const active = field === sortBy;
+    const ascending = direction === 'ASC';
+    const Icon = !active ? ArrowUpDown : ascending ? ArrowUp : ArrowDown;
+    const nextDirection = active ? (ascending ? 'DESC' : 'ASC') : 'DESC';
+    const name = field === 'NAME' ? '참가자 이름' : '점수';
+    const current = active ? (ascending ? '오름차순' : '내림차순') : '정렬 안 함';
+    return (
+      <button type="button" className="sort-button" aria-pressed={active}
+        aria-label={`${name} 정렬, 현재 ${current}`}
+        onClick={() => {
+          const setSort = allParticipants ? setDirectorySort : setProfileSort;
+          setSort(`${field}:${nextDirection}`);
+          setPage(0);
+        }}>
+        {label}<Icon size={13} aria-hidden="true" />
+      </button>
+    );
+  }
 
   return (
     <section className="roster" aria-label={managing ? '참가자 목록' : '참가자 선택'}>
@@ -68,8 +93,11 @@ export default function ParticipantRoster({ game, managing, selected, revision, 
           ))}
         </div>
       </>}
-      <div className={`list-head${managing ? '' : ' list-head-editable'}`} aria-hidden="true">
-        <span>참가자</span><span>선호 포지션</span><span>티어 / 점수</span><span>{managing ? '수정' : '선택'}</span>
+      <div className={`list-head${managing ? '' : ' list-head-editable'}`}>
+        {sortButton('NAME', '참가자')}
+        <span>선호 포지션</span>
+        {allParticipants ? <span>티어 / 점수</span> : sortButton('SCORE', '티어 / 점수')}
+        <span>{managing ? '수정' : '선택'}</span>
         {!managing && <span>수정</span>}
       </div>
       <div className="players" aria-busy={loading}>

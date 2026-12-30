@@ -1,6 +1,7 @@
 package com.example.teamforge.gameprofile.repository;
 
 import com.example.teamforge.gameprofile.dto.GameProfileListRow;
+import com.example.teamforge.gameprofile.dto.GameProfilePositionRow;
 import com.example.teamforge.gameprofile.entity.Game;
 import com.example.teamforge.gameprofile.entity.GameProfile;
 import com.example.teamforge.gameprofile.entity.Position;
@@ -31,12 +32,16 @@ public interface GameProfileRepository extends JpaRepository<GameProfile, UUID> 
             @Param("participantIds") List<UUID> participantIds, @Param("game") Game game);
 
     @Query(value = """
-            select new com.example.teamforge.gameprofile.dto.GameProfileListRow(g.id, p.name)
+            select new com.example.teamforge.gameprofile.dto.GameProfileListRow(g, p.name)
             from GameProfile g join Participant p on p.id = g.participantId
             where p.deletedAt is null and g.game = :game
               and (:keyword is null or lower(p.name) like :keyword escape '!')
               and (:position is null or :position member of g.preferredPositions)
-            order by p.name asc, p.id asc
+            order by case when :byScore = true and :descending = false then coalesce(g.manualScore, g.baseScore) end asc,
+                     case when :byScore = true and :descending = true then coalesce(g.manualScore, g.baseScore) end desc,
+                     case when :byScore = false and :descending = false then p.name end asc,
+                     case when :byScore = false and :descending = true then p.name end desc,
+                     p.id asc
             """, countQuery = """
             select count(g) from GameProfile g join Participant p on p.id = g.participantId
             where p.deletedAt is null and g.game = :game
@@ -44,9 +49,13 @@ public interface GameProfileRepository extends JpaRepository<GameProfile, UUID> 
               and (:position is null or :position member of g.preferredPositions)
             """)
     Page<GameProfileListRow> findActiveList(@Param("game") Game game, @Param("keyword") String keyword,
-                                          @Param("position") Position position, Pageable pageable);
+                                           @Param("position") Position position, @Param("byScore") boolean byScore,
+                                           @Param("descending") boolean descending, Pageable pageable);
 
-    /** 페이지 대상만 조회한 후 포지션 컬렉션을 함께 읽어 개별 추가 조회를 방지한다. */
-    @Query("select distinct g from GameProfile g left join fetch g.preferredPositions where g.id in :ids")
-    List<GameProfile> findAllWithPositionsByIdIn(@Param("ids") List<UUID> ids);
+    /** 페이지에 포함된 프로필의 선호 포지션만 일괄 조회한다. */
+    @Query("""
+            select new com.example.teamforge.gameprofile.dto.GameProfilePositionRow(g.id, pos)
+            from GameProfile g join g.preferredPositions pos where g.id in :ids
+            """)
+    List<GameProfilePositionRow> findPositionsByProfileIds(@Param("ids") List<UUID> ids);
 }

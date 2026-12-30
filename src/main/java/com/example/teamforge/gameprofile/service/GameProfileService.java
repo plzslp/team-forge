@@ -5,11 +5,14 @@ import com.example.teamforge.common.exception.ErrorCode;
 import com.example.teamforge.gameprofile.dto.request.GameProfileListRequest;
 import com.example.teamforge.gameprofile.dto.response.GameProfileListResponse;
 import com.example.teamforge.gameprofile.dto.GameProfileListRow;
+import com.example.teamforge.gameprofile.dto.GameProfilePositionRow;
+import com.example.teamforge.common.dto.SortDirection;
 import com.example.teamforge.gameprofile.dto.response.GameProfilePageResponse;
 import com.example.teamforge.gameprofile.dto.request.GameProfileRequest;
 import com.example.teamforge.gameprofile.dto.response.GameProfileResponse;
 import com.example.teamforge.gameprofile.entity.Game;
 import com.example.teamforge.gameprofile.entity.GameProfile;
+import com.example.teamforge.gameprofile.entity.Position;
 import com.example.teamforge.participant.entity.Participant;
 import com.example.teamforge.gameprofile.repository.GameProfileRepository;
 import com.example.teamforge.participant.repository.ParticipantRepository;
@@ -24,7 +27,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.function.Function;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
@@ -41,15 +44,19 @@ public class GameProfileService {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
         Page<GameProfileListRow> rows = gameProfileRepository.findActiveList(request.getGame(),
-                searchPattern(request.getKeyword()), request.getPosition(), PageRequest.of(page, size));
+                searchPattern(request.getKeyword()), request.getPosition(),
+                request.getSortBy() == GameProfileListRequest.SortBy.SCORE,
+                request.getDirection() == SortDirection.DESC, PageRequest.of(page, size));
         if (rows.isEmpty()) {
             return new GameProfilePageResponse(List.of(), page, size, rows.getTotalElements(), rows.getTotalPages());
         }
-        List<UUID> ids = rows.getContent().stream().map(GameProfileListRow::profileId).toList();
-        Map<UUID, GameProfile> profiles = gameProfileRepository.findAllWithPositionsByIdIn(ids).stream()
-                .collect(Collectors.toMap(GameProfile::getId, Function.identity()));
+        List<UUID> ids = rows.getContent().stream().map(row -> row.profile().getId()).toList();
+        Map<UUID, Set<Position>> positions = gameProfileRepository.findPositionsByProfileIds(ids).stream()
+                .collect(Collectors.groupingBy(GameProfilePositionRow::profileId,
+                        Collectors.mapping(GameProfilePositionRow::position, Collectors.toSet())));
         Page<GameProfileListResponse> result = rows.map(row ->
-                GameProfileListResponse.from(profiles.get(row.profileId()), row.name()));
+                GameProfileListResponse.from(row.profile(), row.name(),
+                        positions.getOrDefault(row.profile().getId(), Set.of())));
         return GameProfilePageResponse.from(result);
     }
 
