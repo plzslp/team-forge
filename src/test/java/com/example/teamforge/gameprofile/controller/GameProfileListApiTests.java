@@ -1,5 +1,8 @@
 package com.example.teamforge.gameprofile.controller;
 
+import com.example.teamforge.gameprofile.dto.GameProfileListRow;
+import com.example.teamforge.gameprofile.dto.response.GameProfileListResponse;
+import com.example.teamforge.gameprofile.repository.GameProfileRepository;
 import com.example.teamforge.gameprofile.entity.Game;
 import com.example.teamforge.gameprofile.entity.GameProfile;
 import com.example.teamforge.gameprofile.entity.Position;
@@ -14,6 +17,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.domain.PageRequest;
 import com.example.teamforge.support.AuthenticatedMockMvc;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,6 +48,7 @@ class GameProfileListApiTests {
     @Autowired MockMvc mvc;
     @Autowired EntityManager em;
     @Autowired EntityManagerFactory emf;
+    @Autowired GameProfileRepository repository;
 
     @Test
     void listIncludesOnlyActiveParticipantsWithSelectedGameAndCompletePositions() throws Exception {
@@ -117,9 +122,9 @@ class GameProfileListApiTests {
 
     @Test
     void sortsFilteredProfilesByEffectiveScoreBeforePagination() throws Exception {
-        saveProfile("TopA", Game.LOL, 900, 0, Set.of(Position.LOL_TOP));
+        saveProfile("TopC", Game.LOL, 900, 0, Set.of(Position.LOL_TOP));
         saveProfile("TopB", Game.LOL, 100, null, Set.of(Position.LOL_TOP));
-        saveProfile("TopC", Game.LOL, 10, 500, Set.of(Position.LOL_TOP));
+        saveProfile("TopA", Game.LOL, 10, 500, Set.of(Position.LOL_TOP));
         saveProfile("Other", Game.LOL, 700, null, Set.of(Position.LOL_TOP));
         flushAndClear();
 
@@ -134,6 +139,24 @@ class GameProfileListApiTests {
                         .andExpect(jsonPath("$.content[0].effectiveScore").value(scores.get(page)));
             }
         }
+    }
+
+    @Test
+    void responseUsesPageScoreEvenWhenScoreChangesBeforePositionsAreRead() {
+        saveProfile("Player", Game.LOL, 900, 100, Set.of(Position.LOL_TOP));
+        flushAndClear();
+        GameProfileListRow row = repository.findActiveList(Game.LOL, null, null, true, true,
+                PageRequest.of(0, 10)).getContent().get(0);
+        UUID id = row.profile().getId();
+        em.createQuery("update GameProfile g set g.manualScore = 500 where g.id = :id")
+                .setParameter("id", id).executeUpdate();
+        em.clear();
+
+        Position position = repository.findPositionsByProfileIds(List.of(id)).get(0).position();
+        GameProfileListResponse response = GameProfileListResponse.from(row.profile(), row.name(), Set.of(position));
+        assertEquals(100, response.effectiveScore());
+        assertEquals(100, response.manualScore());
+        assertEquals(Set.of(Position.LOL_TOP), response.preferredPositions());
     }
 
     @Test

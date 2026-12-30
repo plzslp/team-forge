@@ -1,6 +1,6 @@
 package com.example.teamforge.gameprofile.dto;
 
-import java.util.UUID;
+import com.example.teamforge.gameprofile.entity.GameProfile;
 
-/** 컬렉션을 조인하지 않고 페이지 대상과 참여자 이름을 먼저 조회하는 내부 결과다. */
-public record GameProfileListRow(UUID profileId, String name) {}
+/** 정렬에 사용한 프로필과 참여자 이름을 같은 조회에서 가져온다. */
+public record GameProfileListRow(GameProfile profile, String name) {}

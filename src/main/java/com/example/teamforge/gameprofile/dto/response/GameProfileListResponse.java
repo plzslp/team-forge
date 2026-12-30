@@ -13,9 +13,9 @@ public record GameProfileListResponse(UUID participantId, UUID profileId, String
                                       Game game, String accountId, int effectiveScore,
                                       Set<Position> preferredPositions, Integer manualScore, ManualRank manualRank,
                                       RiotRankResponse riotRank) {
-    public static GameProfileListResponse from(GameProfile profile, String name) {
+    public static GameProfileListResponse from(GameProfile profile, String name, Set<Position> positions) {
         return new GameProfileListResponse(profile.getParticipantId(), profile.getId(), name,
-                profile.getGame(), profile.getAccountId(), profile.effectiveScore(), profile.getPreferredPositions(),
+                profile.getGame(), profile.getAccountId(), profile.effectiveScore(), Set.copyOf(positions),
                 profile.getManualScore(), profile.getManualRank(), RiotRankResponse.from(profile));
     }
 }
