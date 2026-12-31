@@ -19,6 +19,7 @@
 }
 [data-theme='dark'] :is(.source-label,.history-card summary) { color: var(--blue); }
 [data-theme='dark'] .riot-lookup { background: var(--subtle); border-color: var(--line); }
+[data-theme='dark'] .history-card details { border-color: var(--line); }
 [data-theme='dark'] .modal-backdrop { background: #080c14ba; }
 [data-theme='dark'] :is(.notice,.lookup-result) { border-color: #415a7b; }
 [data-theme='dark'] .notice { color: #bad0ff; background: #253852; }
