@@ -1,0 +1,139 @@
+.roster-caption, .roster-tools, .sort-options, .searchbox, .filters, .text-button,
+.sort-button, .player-info, .tier, .edit-action {
+  display: flex;
+  align-items: center;
+}
+.roster-caption {
+  gap: 9px;
+  padding: 20px 22px 0;
+}
+.roster-caption strong { font-size: 18px; letter-spacing: -.03em; }
+.roster-caption small, .player-info small, .player-role { color: var(--muted); font-size: 14px; }
+.text-button, .sort-button, .filter, .roster-edit {
+  background: transparent;
+  font-weight: 550;
+  color: var(--muted);
+}
+.text-button, .sort-button {
+  gap: 5px;
+  font-size: 14px;
+  padding: 8px 0;
+}
+.text-button { margin-left: auto; color: var(--blue); }
+.roster-tools {
+  padding: 16px 22px 8px;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.searchbox {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 10px 12px;
+  gap: 8px;
+  color: var(--muted);
+  width: min(100%, 260px);
+}
+.searchbox:focus-within { border-color: var(--blue); }
+.searchbox input {
+  min-width: 0;
+  width: 100%;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font-size: 14px;
+  outline: none;
+}
+.searchbox input::placeholder { color: var(--muted); }
+.sort-options { margin-left: auto; gap: 18px; }
+.sort-button[aria-pressed=true], .sort-button:hover, .filter:hover, .filter.on {
+  color: var(--blue);
+}
+.sort-button[aria-pressed=true], .filter.on { font-weight: 650; }
+.filters {
+  padding: 0 22px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+  gap: 20px;
+}
+.roster-views { margin-top: 10px; }
+.filter {
+  padding: 10px 0 12px;
+  border-bottom: 2px solid transparent;
+  font-size: 14px;
+}
+.filter.on { border-color: var(--blue); }
+.players {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 20px 22px;
+  gap: 12px;
+}
+.players .empty { grid-column: 1 / -1; margin: 0; }
+.player-card { position: relative; min-width: 0; }
+.player {
+  display: grid;
+  align-content: center;
+  text-align: left;
+  width: 100%;
+  min-height: 138px;
+  padding: 18px 56px 18px 19px;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.player:hover:not(:disabled), .player[aria-pressed=true] { border-color: var(--blue); }
+.player[aria-pressed=true] {
+  box-shadow: inset 0 0 0 1px var(--blue);
+  background: var(--selected);
+}
+.player-info { align-items: baseline; gap: 9px; flex-wrap: wrap; }
+.player-info strong { font-size: 19px; font-weight: 720; letter-spacing: -.035em; }
+.player-info small { font-size: 13px; }
+.player-detail { display: grid; gap: 9px; margin-top: 10px; }
+.tier { gap: 12px; flex-wrap: wrap; font-size: 14px; }
+.tier strong { font-weight: 650; font-variant-numeric: tabular-nums; }
+.player-role { line-height: 1.5; }
+.checkbox, .roster-edit, .edit-action {
+  position: absolute;
+  right: 14px;
+  border-radius: 5px;
+}
+.checkbox, .roster-edit {
+  display: grid;
+  place-items: center;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.checkbox { top: 17px; width: 21px; height: 21px; right: 20px; }
+.player[aria-pressed=true] .checkbox { background: var(--accent); color: white; border-color: var(--accent); }
+.roster-edit { bottom: 12px; width: 34px; height: 34px; }
+.roster-edit:hover { color: var(--blue); border-color: var(--blue); }
+.edit-action { top: 20px; gap: 4px; color: var(--blue); font-size: 14px; }
+.management .player { padding-right: 76px; }
+.directory { padding-top: 8px; }
+.directory .player { min-height: 68px; }
+.directory .edit-action { top: 50%; transform: translateY(-50%); }
+.players + .pagination { padding-top: 0; }
+@media (max-width: 1050px) {
+  .players { padding: 16px 14px; }
+  .roster-caption, .roster-tools, .filters { padding-inline: 16px; }
+  .filters { gap: 14px; }
+  .player { padding-left: 14px; }
+}
+@media (max-width: 700px) {
+  .players { grid-template-columns: minmax(0, 1fr); }
+  .roster-tools { gap: 8px; }
+  .searchbox { flex: 1 1 150px; }
+  .filters { gap: 12px; }
+  .filter { font-size: 13px; }
+  .player { min-height: 124px; }
+  .roster-edit { width: 40px; height: 40px; right: 10px; }
+}
+@media (max-width: 380px) {
+  .roster-caption { gap: 6px; }
+  .roster-caption strong { font-size: 16px; }
+  .searchbox { width: 100%; }
+  .filters { gap: 9px; }
+}

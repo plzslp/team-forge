@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, LogOut, Moon, Shuffle, Sun, Swords, X } from 'lucide-react';
+import { Check, LogOut, Moon, Shuffle, Sun, X } from 'lucide-react';
 import { api, ApiError, errorMessage } from './api';
 import { games, positionLabels, type Game, type Participant, type Preview, type Profile, type ProfileSummary } from './domain';
 import MatchHistory from './MatchRecord';
@@ -8,6 +8,7 @@ import ProfileEditor from './ProfileEditor';
 import { useTheme } from './useTheme';
 import { exchangeDraftMembers } from './teamDraft';
 import TeamDraftBoard from './TeamDraftBoard';
+import './Workspace.css';
 import { resolveConfirmationAttempt, sameConfirmationAssignment, type ConfirmationAttempt } from './matchConfirmation';
 
 const sections = ['팀 편성', '참가자 관리', '경기 기록'] as const;
@@ -153,31 +154,34 @@ export default function Workspace({ username, onLogout }: { username: string; on
   return <div className="shell">
     <header className="site-header">
       <div className="header-inner">
-        <span className="brand">TEAMFORGE</span>
+        <span className="brand">TeamForge</span>
+        <nav className="navigation" aria-label="주 메뉴">
+          {sections.map(item => <button key={item} disabled={busy}
+            className={section === item ? 'nav active' : 'nav'} aria-current={section === item ? 'page' : undefined}
+            onClick={() => { setSection(item); clearMessages(); }}>{item}</button>)}
+        </nav>
         <span className="header-user" title={username}>{username}</span>
         <button className="theme-toggle" onClick={toggleTheme}
           aria-label={theme === 'dark' ? '라이트 모드로 전환' : '다크 모드로 전환'}>
           {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
+          <span>{theme === 'dark' ? '라이트 모드' : '다크 모드'}</span>
         </button>
         <button className="theme-toggle" disabled={busy} onClick={logout} aria-label="로그아웃">
           <LogOut size={16} /><span>로그아웃</span>
         </button>
       </div>
     </header>
-    <nav className="navigation" aria-label="주 메뉴">
-      <div className="nav-inner">{sections.map(item => <button key={item} disabled={busy}
-        className={section === item ? 'nav active' : 'nav'} aria-current={section === item ? 'page' : undefined}
-        onClick={() => { setSection(item); clearMessages(); }}>{item}</button>)}</div>
-    </nav>
     <main>
-      <h1 className="page-heading">{section}</h1>
-      <div className="game-options" aria-label="게임 선택">
-        {(Object.keys(games) as Game[]).map(item => <button key={item}
-          className={`game-tab${item === game ? ' selected' : ''}`} aria-pressed={item === game} disabled={busy}
-          onClick={() => {
-            if (item === game) return;
-            setGame(item); setSelected([]); resetDraft(); clearMessages();
-          }}>{games[item]}</button>)}
+      <div className="workspace-heading">
+        <h1>{section}</h1>
+        <div className="game-options" aria-label="게임 선택">
+          {(Object.keys(games) as Game[]).map(item => <button key={item}
+            className={`game-tab${item === game ? ' selected' : ''}`} aria-pressed={item === game} disabled={busy}
+            onClick={() => {
+              if (item === game) return;
+              setGame(item); setSelected([]); resetDraft(); clearMessages();
+            }}>{games[item]}</button>)}
+        </div>
       </div>
       {notice && <p className="notice" role="status">{notice}</p>}
       {error && <div className="form-error workspace-error" role="alert">{error}
@@ -207,22 +211,18 @@ export default function Workspace({ username, onLogout }: { username: string; on
               <button className="reset" disabled={busy || !selected.length}
                 onClick={() => { setSelected([]); resetDraft(); clearMessages(); }}>초기화</button>
             </div>
-            <div className="count"><strong>{selected.length}<span> / 10</span></strong>
+            <div className="count" aria-live="polite"><strong>{selected.length}<span> / 10</span></strong>
               <span>{selected.length === 10 ? '편성 가능' : `${10 - selected.length}명을 더 선택하세요`}</span></div>
-            <div className="progress" aria-hidden="true"><div style={{ width: `${selected.length * 10}%` }} /></div>
-            <div className="slots">{Array.from({ length: 10 }, (_, index) => {
-              const profile = selected[index];
-              return <div className={`slot${profile ? ' filled' : ''}`} key={index}>
-                <span className="slot-number">{String(index + 1).padStart(2, '0')}</span>
-                {profile ? <>
-                  <strong>{profile.name}</strong>
-                  <small>{profile.preferredPositions.map(position => positionLabels[position]).join(' · ')}</small>
-                  <button aria-label={`${profile.name} 제외`} disabled={busy} onClick={() => toggle(profile)}><X size={15} /></button>
-                </> : <span>미선택</span>}
-              </div>;
-            })}</div>
+            <div className="slots">{selected.map(profile => (
+              <div className="slot" key={profile.participantId}>
+                <strong>{profile.name}</strong>
+                <small>{profile.preferredPositions.map(position => positionLabels[position]).join(' · ')}</small>
+                <span>{profile.effectiveScore.toLocaleString()}</span>
+                <button aria-label={`${profile.name} 제외`} disabled={busy} onClick={() => toggle(profile)}><X size={16} /></button>
+              </div>
+            ))}</div>
             <button className="primary generate" disabled={busy || selected.length !== 10} onClick={() => generate(false)}>
-              <Swords size={18} />{busy && !draft ? '처리 중…' : '팀 생성하기'}
+              <Shuffle size={17} />{busy && !draft ? '처리 중…' : '팀 편성'}
             </button>
           </aside>}
         </div>

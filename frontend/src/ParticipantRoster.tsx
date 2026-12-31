@@ -5,6 +5,7 @@ import { positionLabels, positions, type Game, type Page, type Participant, type
 import PageControls from './PageControls';
 import RankBadge from './RankBadge';
 import { useQuery } from './useQuery';
+import './ParticipantRoster.css';
 
 type Props = {
   game: Game;
@@ -63,8 +64,8 @@ export default function ParticipantRoster({ game, managing, selected, revision, 
 
   return (
     <section className="roster" aria-label={managing ? '참가자 목록' : '참가자 선택'}>
-      <div className="section-caption roster-caption">
-        <strong>{managing ? '참가자 목록' : '참가자 선택'}</strong>
+      <div className="roster-caption">
+        <strong>참가자 목록</strong>
         {data && <small>{data.totalElements}명</small>}
         <button type="button" className="text-button" disabled={busy} onClick={() => onEdit()}>
           <Plus size={16} />참가자 등록
@@ -78,12 +79,18 @@ export default function ParticipantRoster({ game, managing, selected, revision, 
             onClick={() => { setDirectory(true); setPage(0); }}>전체 참가자</button>
         </div>
       )}
-      {!allParticipants && <>
-        <div className="searchbox">
+      <div className="roster-tools">
+        {!allParticipants && <div className="searchbox">
           <Search size={18} />
           <input aria-label="참가자 검색" placeholder="닉네임 검색" maxLength={20} value={keyword}
             onChange={event => { setKeyword(event.target.value); setPage(0); }} />
+        </div>}
+        <div className="sort-options" role="group" aria-label="정렬 기준">
+          {sortButton('NAME', '이름')}
+          {!allParticipants && sortButton('SCORE', '점수')}
         </div>
+      </div>
+      {!allParticipants && (
         <div className="filters" aria-label="포지션 필터">
           {(['', ...positions[game]] as const).map(item => (
             <button key={item} className={position === item ? 'filter on' : 'filter'}
@@ -92,52 +99,43 @@ export default function ParticipantRoster({ game, managing, selected, revision, 
             </button>
           ))}
         </div>
-      </>}
-      <div className={`list-head${managing ? '' : ' list-head-editable'}`}>
-        {sortButton('NAME', '참가자')}
-        <span>선호 포지션</span>
-        {allParticipants ? <span>티어 / 점수</span> : sortButton('SCORE', '티어 / 점수')}
-        <span>{managing ? '수정' : '선택'}</span>
-        {!managing && <span>수정</span>}
-      </div>
-      <div className="players" aria-busy={loading}>
+      )}
+      <div className={allParticipants ? 'players directory' : 'players'} aria-busy={loading}>
         {loading && <p className="empty" role="status">참가자를 불러오는 중…</p>}
         {error != null && <div className="empty" role="alert">{errorMessage(error)}
           <button className="secondary retry" onClick={() => setRetry(value => value + 1)}>다시 불러오기</button>
         </div>}
         {data?.content.length === 0 && <p className="empty">
-          {keyword || position ? '조건에 맞는 참가자가 없습니다.' : allParticipants
-            ? '등록한 참가자가 없습니다.' : '이 게임에 등록된 프로필이 없습니다.'}
+          {allParticipants ? '등록한 참가자가 없습니다.' : keyword || position
+            ? '조건에 맞는 참가자가 없습니다.' : '이 게임에 등록된 프로필이 없습니다.'}
         </p>}
         {data?.content.map(row => {
           const profile = 'participantId' in row ? row : null;
           const participant = { id: 'id' in row ? row.id : row.participantId, name: row.name };
           const picked = selected.some(item => item.participantId === participant.id);
           const appliedRank = profile?.manualRank ?? (profile?.manualScore == null ? profile?.riotRank : null);
-          const player = (
-            <button type="button" key={participant.id} className={`player${!managing && picked ? ' picked' : ''}`}
+          return <div className="player-card" key={participant.id}>
+            <button type="button" className="player"
               disabled={busy} aria-pressed={managing ? undefined : picked}
               aria-label={`${row.name} ${managing ? '수정' : picked ? '선택 해제' : '선택'}`}
-              aria-describedby={`player-detail-${participant.id}`}
+              aria-describedby={profile ? `player-detail-${participant.id}` : undefined}
               onClick={() => { if (managing) onEdit(participant); else if (profile) onToggle(profile); }}>
               <span className="player-info"><strong>{row.name}</strong>
                 {profile?.accountId && <small>{profile.accountId}</small>}
               </span>
-              <span className="player-role">{profile?.preferredPositions.map(item => positionLabels[item]).join(' · ') ?? '—'}</span>
-              <span className="tier" id={`player-detail-${participant.id}`}>
-                {appliedRank?.tier ? <RankBadge game={game} tier={appliedRank.tier} division={appliedRank.division} />
-                  : profile?.manualScore != null ? '수동 점수' : appliedRank ? '언랭크' : profile ? '미지정' : '—'}
-                {profile && <small>{profile.effectiveScore.toLocaleString()} PT</small>}
-              </span>
+              {profile && <span className="player-detail" id={`player-detail-${participant.id}`}>
+                <span className="tier">
+                  {appliedRank?.tier ? <RankBadge game={game} tier={appliedRank.tier} division={appliedRank.division} />
+                    : profile.manualScore != null ? '수동 점수' : appliedRank ? '언랭크' : '미지정'}
+                  <strong>{profile.effectiveScore.toLocaleString()} PT</strong>
+                </span>
+                <span className="player-role">{profile.preferredPositions.map(item => positionLabels[item]).join(' · ')}</span>
+              </span>}
               {managing ? <span className="edit-action"><Pencil size={14} /><span>수정</span></span>
                 : <span className="checkbox">{picked && <Check size={13} />}</span>}
             </button>
-          );
-          if (managing) return player;
-          return <div className="editable-player" key={participant.id}>
-            {player}
-            <button type="button" className="edit-action roster-edit" aria-label={`${row.name} 수정`}
-              disabled={busy} onClick={() => onEdit(participant)}><Pencil size={15} aria-hidden="true" /></button>
+            {!managing && <button type="button" className="roster-edit" aria-label={`${row.name} 수정`} title="프로필 수정"
+              disabled={busy} onClick={() => onEdit(participant)}><Pencil size={16} aria-hidden="true" /></button>}
           </div>;
         })}
       </div>
