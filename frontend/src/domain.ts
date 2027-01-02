@@ -39,7 +39,11 @@ export function rankDivisionCount(game: Game, tier: RankTier) {
   return tier === 'MASTER' || tier === 'GRANDMASTER' || tier === 'CHALLENGER' ? 0 : 4;
 }
 
+export type Character = { id: string; name: string; imageUrl: string };
+export type CardSettings = { characterId: string | null };
+
 export type ProfileInput = {
+  cardSettings?: CardSettings | null;
   accountId: string | null;
   manualScore: number | null;
   manualRank: ManualRank | null;
@@ -53,7 +57,7 @@ export type Profile = ProfileInput & {
   riotRank: { tier: string | null; division: string | null; leaguePoints: number | null; updatedAt: string } | null;
 };
 export type ProfileSummary = Pick<Profile, 'participantId' | 'game' | 'accountId' | 'effectiveScore' | 'preferredPositions'
-  | 'manualScore' | 'manualRank' | 'riotRank'> & {
+  | 'manualScore' | 'manualRank' | 'riotRank' | 'cardSettings'> & {
   name: string;
 };
 export type Page<T> = { content: T[]; page: number; size: number; totalElements: number; totalPages: number };

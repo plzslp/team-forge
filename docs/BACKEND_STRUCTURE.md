@@ -31,6 +31,7 @@ TeamForge 백엔드는 Java 17과 Spring Boot를 사용하는 단일 Gradle 프�
 | 게임 프로필 조회·전체 수정 | `GET/PUT /api/participants/{id}/profiles/{game}` |
 | 롤 솔로랭크 갱신 | `POST /api/participants/{participantId}/profiles/LOL/refresh` |
 | 게임별 프로필 목록 | `GET /api/game-profiles?game=LOL` |
+| 카드용 캐릭터 목록 | `GET /api/game-profiles/characters?game=LOL` |
 | 팀 편성 미리보기 | `POST /api/team-previews` |
 | 경기 확정 | `POST /api/matches` |
 | 경기 목록·상세 | `GET /api/matches?game=LOL`, `GET /api/matches/{id}` |
@@ -42,6 +43,10 @@ TeamForge 백엔드는 Java 17과 Spring Boot를 사용하는 단일 Gradle 프�
 참가자와 프로필 목록은 전체 조회 결과를 이름 오름차순으로 정렬한 뒤 페이지를 나눕니다. 두 목록 모두 `direction=ASC`(기본값) 또는 `direction=DESC`로 방향을 선택할 수 있습니다. 동률은 참가자 ID 오름차순입니다.
 
 프로필 목록은 `sortBy=NAME`(기본값) 또는 `sortBy=SCORE`로 정렬 기준을 선택합니다. 점수는 화면과 동일하게 수동 점수가 있으면 0점도 그대로 사용하고, 없으면 기본 점수를 사용합니다.
+
+프로필 저장 시 `cardSettings`에 `{"characterId":"Ahri"}`를 전달하면 해당 게임의 카드에 적용됩니다. `cardSettings` 생략 또는 null은 기존 설정 유지, `{"characterId":null}`은 그림 제거입니다. 프로필 상세·목록·Riot 갱신 응답에 설정이 포함됩니다.
+
+캐릭터 목록은 `src/main/resources/characters.json`에서 관리합니다. 롤은 Riot Data Dragon 16.24.1의 한국어 목록과 기본 로딩 이미지를, 오버워치는 공식 한국어 영웅 페이지의 초상화 주소를 사용합니다. 이미지는 브라우저에서 직접 불러오며 DB에는 캐릭터 ID만 저장합니다. 카드와 미리보기의 그림 농도는 48%로 고정합니다.
 
 참가자 최근 내전은 `game`이 필수이고 기본 페이지 크기는 10입니다. 확정 기록을 생성 시각·ID 내림차순으로 조회하고 경기 ID, 생성 시각, 소속 팀, A/B 스코어와 소속 팀 기준 승패를 반환합니다. 결과 미입력 시 스코어와 승패는 `null`입니다. 참가자가 없거나 삭제됐으면 404를 반환합니다.
 
