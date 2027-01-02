@@ -6,8 +6,12 @@ import PageControls from './PageControls';
 import RankBadge from './RankBadge';
 import { useQuery } from './useQuery';
 import './ParticipantRoster.css';
+import type { Character } from './domain';
+import { CardArtwork, CatalogError } from './ProfileCardSettings';
 
 type Props = {
+  catalog: ReturnType<typeof useQuery<Character[]>>;
+  retryCatalog: () => void;
   game: Game;
   managing: boolean;
   selected: ProfileSummary[];
@@ -17,7 +21,9 @@ type Props = {
   onEdit: (participant?: Participant) => void;
 };
 
-export default function ParticipantRoster({ game, managing, selected, revision, busy, onToggle, onEdit }: Props) {
+export default function ParticipantRoster({
+  game, managing, selected, revision, busy, onToggle, onEdit, catalog, retryCatalog,
+}: Props) {
   const [directory, setDirectory] = useState(false);
   const [keyword, setKeyword] = useState('');
   const [position, setPosition] = useState<Position | ''>('');
@@ -100,6 +106,7 @@ export default function ParticipantRoster({ game, managing, selected, revision, 
           ))}
         </div>
       )}
+      {!allParticipants && catalog.error != null && <CatalogError retry={retryCatalog} />}
       <div className={allParticipants ? 'players directory' : 'players'} aria-busy={loading}>
         {loading && <p className="empty" role="status">참가자를 불러오는 중…</p>}
         {error != null && <div className="empty" role="alert">{errorMessage(error)}
@@ -111,6 +118,8 @@ export default function ParticipantRoster({ game, managing, selected, revision, 
         </p>}
         {data?.content.map(row => {
           const profile = 'participantId' in row ? row : null;
+          const settings = profile?.cardSettings;
+          const character = catalog.data?.find(item => item.id === settings?.characterId);
           const participant = { id: 'id' in row ? row.id : row.participantId, name: row.name };
           const picked = selected.some(item => item.participantId === participant.id);
           const appliedRank = profile?.manualRank ?? (profile?.manualScore == null ? profile?.riotRank : null);
@@ -120,6 +129,7 @@ export default function ParticipantRoster({ game, managing, selected, revision, 
               aria-label={`${row.name} ${managing ? '수정' : picked ? '선택 해제' : '선택'}`}
               aria-describedby={profile ? `player-detail-${participant.id}` : undefined}
               onClick={() => { if (managing) onEdit(participant); else if (profile) onToggle(profile); }}>
+              {character && <CardArtwork key={character.id} character={character} />}
               <span className="player-info"><strong>{row.name}</strong>
                 {profile?.accountId && <small>{profile.accountId}</small>}
               </span>
@@ -129,7 +139,9 @@ export default function ParticipantRoster({ game, managing, selected, revision, 
                     : profile.manualScore != null ? '수동 점수' : appliedRank ? '언랭크' : '미지정'}
                   <strong>{profile.effectiveScore.toLocaleString()} PT</strong>
                 </span>
-                <span className="player-role">{profile.preferredPositions.map(item => positionLabels[item]).join(' · ')}</span>
+                <span className="player-role">{profile.preferredPositions.map(item => positionLabels[item]).join(' · ')}
+                  {character && <span className="character-name"> / {character.name}</span>}
+                </span>
               </span>}
               {managing ? <span className="edit-action"><Pencil size={14} /><span>수정</span></span>
                 : <span className="checkbox">{picked && <Check size={13} />}</span>}

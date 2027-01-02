@@ -10,6 +10,7 @@ import com.example.teamforge.common.dto.SortDirection;
 import com.example.teamforge.gameprofile.dto.response.GameProfilePageResponse;
 import com.example.teamforge.gameprofile.dto.request.GameProfileRequest;
 import com.example.teamforge.gameprofile.dto.response.GameProfileResponse;
+import com.example.teamforge.gameprofile.entity.CardSettings;
 import com.example.teamforge.gameprofile.entity.Game;
 import com.example.teamforge.gameprofile.entity.GameProfile;
 import com.example.teamforge.gameprofile.entity.Position;
@@ -36,6 +37,7 @@ import java.util.stream.Collectors;
 public class GameProfileService {
     private final ParticipantRepository participantRepository;
     private final GameProfileRepository gameProfileRepository;
+    private final CharacterCatalog characterCatalog;
 
     public GameProfilePageResponse findAll(GameProfileListRequest request) {
         int page = request.getPage();
@@ -83,6 +85,10 @@ public class GameProfileService {
             throw new BusinessException(ErrorCode.INVALID_MANUAL_RANK);
         }
 
+        CardSettings settings = request.cardSettings();
+        if (settings != null && settings.characterId() != null && !characterCatalog.contains(game, settings.characterId())) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        }
         Optional<GameProfile> existing = gameProfileRepository.findByParticipantIdAndGame(participantId, game);
         GameProfile profile;
         boolean created = existing.isEmpty();
@@ -94,6 +100,7 @@ public class GameProfileService {
             profile.update(request.accountId(), request.manualScore(), request.preferredPositions());
         }
         if (request.manualRank() != null) profile.overrideRank(request.manualRank());
+        if (settings != null) profile.changeCardSettings(settings);
         return new UpsertResult(GameProfileResponse.from(profile), created);
     }
 

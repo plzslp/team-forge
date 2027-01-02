@@ -9,6 +9,8 @@ import { useTheme } from './useTheme';
 import { exchangeDraftMembers } from './teamDraft';
 import TeamDraftBoard from './TeamDraftBoard';
 import './Workspace.css';
+import { useQuery } from './useQuery';
+import type { Character } from './domain';
 import { resolveConfirmationAttempt, sameConfirmationAssignment, type ConfirmationAttempt } from './matchConfirmation';
 
 const sections = ['팀 편성', '참가자 관리', '경기 기록'] as const;
@@ -41,6 +43,9 @@ export default function Workspace({ username, onLogout }: { username: string; on
   const confirmation = useRef(new Map<string, ConfirmationAttempt>());
   const managing = section === '참가자 관리';
   const showingHistory = section === '경기 기록';
+  const [catalogRetry, setCatalogRetry] = useState(0);
+  const catalog = useQuery<Character[]>(showingHistory ? null : `/api/game-profiles/characters?game=${game}`, catalogRetry);
+  const retryCatalog = () => setCatalogRetry(value => value + 1);
 
   useEffect(() => {
     if (!scrollVersion) return;
@@ -205,6 +210,7 @@ export default function Workspace({ username, onLogout }: { username: string; on
         </section>}
         <div className={managing ? 'content-grid management' : 'content-grid'}>
           <ParticipantRoster key={`${game}-${section}`} game={game} managing={managing} selected={selected}
+            catalog={catalog} retryCatalog={retryCatalog}
             revision={revision} busy={busy} onToggle={toggle} onEdit={participant => setEditor({ participant })} />
           {!managing && <aside className="selection" aria-label="선택한 참가자">
             <div className="selection-title"><h2>선택한 참가자</h2>
@@ -230,6 +236,7 @@ export default function Workspace({ username, onLogout }: { username: string; on
       {showingHistory && <MatchHistory key={game} game={game} onCreate={() => setSection('팀 편성')} />}
     </main>
     {editor && <ProfileEditor game={game} participant={editor.participant} onChange={updateParticipant}
+      catalog={catalog} retryCatalog={retryCatalog}
       onClose={() => setEditor(null)} onDelete={deleteParticipant} />}
   </div>;
 }

@@ -8,8 +8,12 @@ import {
 import PageControls from './PageControls';
 import RankBadge from './RankBadge';
 import { useQuery } from './useQuery';
+import ProfileCardSettings from './ProfileCardSettings';
+import type { CardSettings, Character } from './domain';
 
 type Props = {
+  catalog: ReturnType<typeof useQuery<Character[]>>;
+  retryCatalog: () => void;
   game: Game;
   participant?: Participant;
   onClose: () => void;
@@ -45,13 +49,14 @@ export default function ProfileEditor(props: Props) {
   );
 }
 
-function EditorForm({ game, participant, initialProfile, onChange, onDelete, busy, setBusy }: Props & {
+function EditorForm({ game, participant, initialProfile, onChange, onDelete, busy, setBusy, catalog, retryCatalog }: Props & {
   initialProfile: Profile | null;
   busy: boolean;
   setBusy: (value: boolean) => void;
 }) {
   const [savedParticipant, setSavedParticipant] = useState(participant);
   const [profile, setProfile] = useState(initialProfile);
+  const [cardSettings, setCardSettings] = useState<CardSettings>();
   const [name, setName] = useState(participant?.name ?? '');
   const [accountId, setAccountId] = useState(initialProfile?.accountId ?? '');
   const legacyScore = profile?.manualRank == null ? profile?.manualScore ?? null : null;
@@ -90,8 +95,10 @@ function EditorForm({ game, participant, initialProfile, onChange, onDelete, bus
         manualScore: tier === 'legacy' ? legacyScore : null,
         manualRank: tier && tier !== 'legacy' ? { tier, division: divisionCount ? division : null } : null,
         preferredPositions: preferred,
+        cardSettings,
       });
       setProfile(updated);
+      setCardSettings(undefined);
       onChange(record, updated);
       setNotice('프로필을 저장했습니다.');
     } catch (cause) {
@@ -191,6 +198,8 @@ function EditorForm({ game, participant, initialProfile, onChange, onDelete, bus
               </label>
             ))}
           </fieldset>
+          <ProfileCardSettings game={game} catalog={catalog} retry={retryCatalog}
+            value={cardSettings ?? profile?.cardSettings} onChange={setCardSettings} />
           <button className="primary" type="submit" disabled={!preferred.length || !name.trim()}>
             <Check size={17} />{busy ? '처리 중…' : profile ? '수정 저장' : '프로필 저장'}
           </button>

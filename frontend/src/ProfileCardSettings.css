@@ -1,0 +1,71 @@
+.player, .card-preview {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+.card-artwork {
+  opacity: 0.48;
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 55%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 22%;
+  mask-image: linear-gradient(to right, transparent, black 80%);
+  pointer-events: none;
+  z-index: -2;
+}
+.player:has(.card-artwork)::before, .card-preview:has(.card-artwork)::before {
+  position: absolute;
+  content: "";
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(to right, var(--surface) 45%, transparent 95%);
+}
+.player[aria-pressed=true] { --surface: var(--selected); }
+.player:has(.card-artwork) :is(.player-info,.player-detail,.edit-action), .card-preview strong {
+  text-shadow: 0 0 4px var(--surface), 0 0 8px var(--surface);
+}
+.character-name { font-size: 13px; }
+.card-settings {
+  border: 0;
+  border-top: 1px solid var(--line);
+  padding: 12px 0 0;
+  margin: 0;
+  min-width: 0;
+}
+.card-settings legend {
+  font-size: 15px;
+  font-weight: 650;
+  padding: 0 10px 0 0;
+}
+.card-preview {
+  min-height: 96px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.character-choices {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  max-height: 150px;
+  overflow-y: auto;
+  padding: 4px;
+}
+.character-choices button {
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 7px 10px;
+  border-radius: 6px;
+  font-size: 14px;
+}
+.character-choices button:hover, .character-choices button[aria-pressed=true] {
+  color: var(--blue);
+  border-color: var(--blue);
+  background: var(--selected);
+}

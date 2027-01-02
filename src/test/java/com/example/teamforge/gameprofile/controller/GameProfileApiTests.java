@@ -66,6 +66,57 @@ class GameProfileApiTests {
                 .andExpect(jsonPath("$.version").doesNotExist());
     }
 
+    @ParameterizedTest
+    @CsvSource({"LOL, LOL_TOP, Ahri, tracer", "OVERWATCH, OVERWATCH_TANK, tracer, Ahri"})
+    void cardSettingsAreGameSpecificAndSurviveLegacyUpdates(String game, String position, String id, String other)
+            throws Exception {
+        Participant participant = Participant.register("카드");
+        em.persist(participant);
+        String path = path(participant.getId(), game);
+        String body = "{\"preferredPositions\":[\"" + position + "\"]";
+        String settings = ",\"cardSettings\":{\"characterId\":\"" + id + "\"}}";
+        mvc.perform(put(path).contentType(MediaType.APPLICATION_JSON).content(body + settings))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.cardSettings.characterId").value(id));
+        em.flush();
+        em.clear();
+        mvc.perform(get(path)).andExpect(status().isOk()).andExpect(jsonPath("$.cardSettings.characterId").value(id));
+        mvc.perform(put(path).contentType(MediaType.APPLICATION_JSON)
+                        .content(body + ",\"cardSettings\":{\"characterId\":\"" + id + "\",\"opacity\":0}}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.cardSettings.opacity").doesNotExist());
+        mvc.perform(put(path).contentType(MediaType.APPLICATION_JSON).content(body + "}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.cardSettings.characterId").value(id));
+        mvc.perform(put(path).contentType(MediaType.APPLICATION_JSON).content(body + settings.replace(id, other)))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/api/game-profiles").param("game", game)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].cardSettings.characterId").value(id));
+        mvc.perform(put(path).contentType(MediaType.APPLICATION_JSON)
+                        .content(body + ",\"cardSettings\":{\"characterId\":null}}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.cardSettings").doesNotExist());
+        em.flush();
+        em.clear();
+        mvc.perform(get(path)).andExpect(status().isOk()).andExpect(jsonPath("$.cardSettings").doesNotExist());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"characterId\":\"unknown\"}", "{\"characterId\":\"\"}", "{}"})
+    void rejectsInvalidCardSettings(String settings) throws Exception {
+        Participant participant = Participant.register("카드");
+        em.persist(participant);
+        mvc.perform(put(path(participant.getId(), "LOL")).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"preferredPositions\":[\"LOL_TOP\"],\"cardSettings\":" + settings + "}"))
+                .andExpect(status().isBadRequest());
+        assertTrue(repository.findByParticipantIdAndGame(participant.getId(), Game.LOL).isEmpty());
+    }
+
+    @Test
+    void listsCharactersForRequestedGame() throws Exception {
+        mvc.perform(get("/api/game-profiles/characters").param("game", "LOL")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id", org.hamcrest.Matchers.hasItem("Ahri")));
+        mvc.perform(get("/api/game-profiles/characters").param("game", "OVERWATCH")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id", org.hamcrest.Matchers.hasItem("tracer")));
+        mvc.perform(get("/api/game-profiles/characters").param("game", "OW")).andExpect(status().isBadRequest());
+    }
+
     @Test
     void replacementPreservesBaseScoreAndSupportsOverrideReset() throws Exception {
         // given: 환산 점수와 수동 점수를 가진 기존 프로필을 준비한다.

@@ -4,6 +4,7 @@ import com.example.teamforge.common.exception.BusinessException;
 import com.example.teamforge.common.exception.ErrorCode;
 import com.example.teamforge.external.riot.RiotClient;
 import com.example.teamforge.external.riot.RiotRank;
+import com.example.teamforge.gameprofile.entity.CardSettings;
 import com.example.teamforge.gameprofile.entity.Game;
 import com.example.teamforge.gameprofile.entity.GameProfile;
 import com.example.teamforge.gameprofile.entity.Position;
@@ -54,6 +55,7 @@ class RiotProfileApiTests {
             participantId = participant.getId();
             GameProfile profile = new GameProfile(participantId, Game.LOL, "player#KR1", 1445, 0, Set.of(Position.LOL_MID));
             profile.refreshRiotRank("old-puuid", "GOLD", "II", 45, 1445, Instant.EPOCH);
+            profile.changeCardSettings(new CardSettings("Ahri"));
             em.persist(profile);
             profileId = profile.getId();
         });
@@ -80,6 +82,7 @@ class RiotProfileApiTests {
         mvc.perform(post(url())).andExpect(status().isOk())
                 .andExpect(jsonPath("$.baseScore").value(2380))
                 .andExpect(jsonPath("$.manualScore").value(0))
+                .andExpect(jsonPath("$.cardSettings.characterId").value("Ahri"))
                 .andExpect(jsonPath("$.effectiveScore").value(0))
                 .andExpect(jsonPath("$.riotRank.tier").value("EMERALD"))
                 .andExpect(jsonPath("$.riotRank.division").value("I"))

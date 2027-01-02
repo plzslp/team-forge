@@ -39,6 +39,9 @@ public class GameProfile {
     @Embedded
     private ManualRank manualRank;
 
+    @Embedded
+    private CardSettings cardSettings;
+
     private String riotPuuid;
     private String riotTier;
     private String riotDivision;
@@ -94,6 +97,10 @@ public class GameProfile {
             riotUpdatedAt = null;
         }
         this.accountId = accountId;
+    }
+
+    public void changeCardSettings(CardSettings settings) {
+        cardSettings = settings.characterId() == null ? null : settings;
     }
 
     public GameProfile overrideScore(Integer score) {
