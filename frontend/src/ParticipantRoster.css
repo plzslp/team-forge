@@ -56,6 +56,10 @@
   gap: 20px;
 }
 .roster-views { margin-top: 10px; }
+.roster .catalog-error {
+  padding: 16px 22px 0;
+  font-size: 14px;
+}
 .filter {
   padding: 10px 0 12px;
   border-bottom: 2px solid transparent;

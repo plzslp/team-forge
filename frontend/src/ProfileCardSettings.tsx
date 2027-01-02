@@ -9,6 +9,13 @@ export function CardArtwork({ character }: { character: Character }) {
     referrerPolicy="no-referrer" onError={() => setFailed(true)} />;
 }
 
+export function CatalogError({ retry }: { retry: () => void }) {
+  return <div role="alert" className="form-error catalog-error">
+    캐릭터 목록을 불러오지 못했습니다.
+    <button type="button" className="secondary" onClick={retry}>캐릭터 다시 불러오기</button>
+  </div>;
+}
+
 type Props = {
   game: Game;
   catalog: { data: Character[] | null; loading: boolean; error: unknown };
@@ -28,10 +35,7 @@ export default function ProfileCardSettings({ game, catalog, retry, value, onCha
   return <fieldset className="card-settings">
     <legend>카드 꾸미기</legend>
     {catalog.loading && <p role="status">캐릭터 목록을 불러오는 중…</p>}
-    {catalog.error != null && <div role="alert" className="form-error">
-      캐릭터 목록을 불러오지 못했습니다.
-      <button type="button" className="secondary" onClick={retry}>다시 불러오기</button>
-    </div>}
+    {catalog.error != null && <CatalogError retry={retry} />}
     {catalog.data && <>
       <div className="card-preview">
         {selected && <CardArtwork key={selected.id} character={selected} />}
